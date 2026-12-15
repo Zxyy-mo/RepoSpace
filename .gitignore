@@ -1,0 +1,37 @@
+node_modules/
+dist/
+.secure-mcp/
+.DS_Store
+/tts/
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+!.env.example
+!.dev.vars.example
+
+# Private runtime state
+.repospace/
+studio.env
+bridge-state.json
+relay-state.json
+mcp-superassistant.config.json
+mcp-superassistant.multi.json
+
+# Local AI & dev tooling
+.trellis/
+.codex/
+.claude/
+.agents/
+
+# Logs, temporary files and Wrangler local state
+*.log
+*.tmp
+*.bak
+.wrangler/
+
+# Private key material
+*.pem
+*.key
+*.p12
+*.pfx
