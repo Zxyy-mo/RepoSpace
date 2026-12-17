@@ -243,7 +243,7 @@ export function MultiExportModal({
                 onClick={() => void handleTogglePreviewSecrets()}
               >
                 {revealSecrets ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
-                {revealing ? "加载中..." : revealSecrets ? "隐藏明文" : "预览明文"}
+                {revealing ? "加载中..." : revealSecrets ? "隐藏明文" : "显示明文"}
               </Button>
             </div>
 
@@ -254,6 +254,7 @@ export function MultiExportModal({
             <CodeBlock
               title="已写入的 mcp-superassistant.multi.json 预览"
               code={displayedPreview}
+              copyDisabled={!revealSecrets}
             />
           </div>
         )}

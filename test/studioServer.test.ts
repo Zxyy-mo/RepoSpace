@@ -9,6 +9,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import {
   REPO_ROOT,
+  applyPresetDefaults,
   buildRuntimeConfig,
   ensureSafeStateDir,
   getBridgeStatus,
@@ -21,16 +22,16 @@ import {
   stopBridge,
   writePrivateFileAtomic
 } from "../src/control/bridgeController.js";
-import { canExportToExtension } from "../src/control/exportPolicy.js";
-import { shellQuotePath } from "../src/control/clientSnippets.js";
+import { canExportToExtension, isStaticBearerToken } from "../src/control/exportPolicy.js";
+import { generateClientSnippets, generateMultiProjectSuperAssistantConfig, shellQuotePath } from "../src/control/clientSnippets.js";
 import { StudioProjectRegistry } from "../src/studio/projectRegistry.js";
 import {
   STUDIO_LOGIN_TICKET_TTL_MS,
   startStudioServer,
   type RunningStudioServer
 } from "../src/studio/studioServer.js";
-import { auditHint, currentExport } from "../studio/src/lib/connection.js";
-import { presetFormPatch } from "../studio/src/lib/presets.js";
+import { auditHint, canCopyValue, currentExport } from "../studio/src/lib/connection.js";
+import { CLIENT_PRESETS, maskSnippetsSynchronously, presetFormPatch } from "../studio/src/lib/presets.js";
 import { privateFixture } from "./helpers.js";
 
 let studio: RunningStudioServer | undefined;
@@ -71,6 +72,76 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(config.workspace.maxReadBytes).toBe(65536);
     expect(config.policy.allowExec).toBe(false);
     expect(config.codexHandoff.enabled).toBe(false);
+  });
+
+  it("keeps local-cli loopback-only across Studio, the registry and the controller", async () => {
+    const registry = new StudioProjectRegistry(path.join(await makeTempDir("local-reg-"), "projects.json"));
+    const projectRoot = await makeTempDir("local-cli-");
+    for (const preset of CLIENT_PRESETS) {
+      expect(applyPresetDefaults({ clientPreset: preset.id }).tunnel).toBe(preset.recommendedTunnel);
+    }
+    expect(applyPresetDefaults({ clientPreset: "local-cli" })).toMatchObject({
+      tunnel: "none", host: "127.0.0.1", safetyMode: "read-only-strict"
+    });
+    expect(presetFormPatch("chatgpt", "local-cli")).toMatchObject({ tunnel: "none" });
+    expect(presetFormPatch("local-cli", "chatgpt")).toMatchObject({ tunnel: "worker-relay" });
+    const project = await registry.add({ projectRoot, clientPreset: "local-cli" }, 8766);
+    expect(project).toMatchObject({ tunnel: "none", safetyMode: "read-only-strict" });
+    await registry.update(project.id, { clientPreset: "gemini-devmode" }, 8766);
+    expect(await registry.update(project.id, { clientPreset: "local-cli" }, 8766)).toMatchObject({ tunnel: "none" });
+    const remote = await registry.upsertByRoot({ projectRoot, clientPreset: "chatgpt" }, 8766);
+    expect(remote.tunnel).toBe("worker-relay");
+    expect((await registry.upsertByRoot({ projectRoot, clientPreset: "local-cli" }, 8766)).tunnel).toBe("none");
+    expect((await registry.upsertByRoot({ projectRoot: await makeTempDir("local-cli-new-"), clientPreset: "local-cli" }, 8766)).tunnel).toBe("none");
+  });
+
+  it("generates client-specific local HTTP configs without storing a secret in them", async () => {
+    const projectRoot = await makeTempDir("studio-local-http-");
+    activeBridgeRoots.push(projectRoot);
+    const port = await allocateFreePort();
+    const started = await startBridge({ projectRoot, clientPreset: "local-cli", port });
+    expect(started.tunnel.mode).toBe("none");
+    const status = await getBridgeStatus({ projectRoot, includeSecret: true });
+    expect(status.configSummary).toMatchObject({ host: "127.0.0.1", auditEnabled: false });
+    const publicMcpUrl = "https://example.com/mcp";
+    const snippets = generateClientSnippets({ ...status, publicMcpUrl }, { projectRoot });
+    const local = snippets.localClients!;
+    const url = `http://127.0.0.1:${port}/mcp`;
+    expect(local.url).toBe(url);
+    expect(local.codex).toBe(`[mcp_servers.repospace]\nurl = "${url}"\nbearer_token_env_var = "${local.tokenEnv}"`);
+    expect(JSON.parse(local.claudeCode).mcpServers.repospace).toEqual({
+      type: "http", url, headers: { Authorization: "Bearer ${" + local.tokenEnv + "}" }
+    });
+    expect(JSON.parse(local.cursor).mcpServers.repospace).toEqual({
+      url, headers: { Authorization: "Bearer ${env:" + local.tokenEnv + "}" }
+    });
+    expect(JSON.stringify(local)).not.toContain(started.token);
+    expect(JSON.stringify(local)).not.toContain(publicMcpUrl);
+    expect(generateClientSnippets({ ...status, relayAuthMode: "oauth" }, { projectRoot }).localClients).toBeUndefined();
+    expect(generateClientSnippets({ running: false }, { projectRoot }).localClients).toBeUndefined();
+    expect(canCopyValue(local.codex, true)).toBe(false);
+    expect(canCopyValue(local.codex)).toBe(true);
+    expect(canCopyValue(snippets.superAssistantStdioConfig, true)).toBe(false);
+    expect(canCopyValue(snippets.superAssistantHttpConfig)).toBe(true);
+    expect(JSON.stringify(maskSnippetsSynchronously(snippets))).not.toContain(started.token);
+  });
+
+  it("blocks copying masked tokens, headers, configs and placeholder commands", () => {
+    const token = "test-only-secret-12345";
+    const snippets = generateClientSnippets({ running: true, token }, { projectRoot: "/tmp", maskSecret: true });
+    const multi = generateMultiProjectSuperAssistantConfig([{ name: "demo", endpointUrl: "http://127.0.0.1:8765/mcp", token }], { maskSecret: true });
+    for (const value of [
+      snippets.bearerToken, `Authorization: Bearer ${snippets.bearerToken}`,
+      snippets.superAssistantHttpConfig, snippets.antigravityMcpConfig, snippets.geminiCliSettingsConfig,
+      multi.configJson, "Bearer <REPLACE_WITH_BEARER_TOKEN>", "<START_BRIDGE_TO_GENERATE_TOKEN>", "<OAUTH_2_1_MANAGED_BY_RELAY>"
+    ]) expect(canCopyValue(value)).toBe(false);
+    expect(canCopyValue("Authorization: Bearer <token>")).toBe(false);
+    expect(isStaticBearerToken(token)).toBe(true);
+    for (const invalid of [undefined, "", "  ", "••••••", "<START_BRIDGE_TO_GENERATE_TOKEN>", "Bearer token"]) {
+      expect(isStaticBearerToken(invalid)).toBe(false);
+    }
+    expect(canCopyValue(token, true)).toBe(false);
+    expect(canCopyValue(token)).toBe(true);
   });
 
   it("resets the Studio form's preset-controlled settings only when the preset changes", () => {

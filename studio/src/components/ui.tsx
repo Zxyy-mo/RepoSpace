@@ -283,11 +283,13 @@ const CODE_BLOCK_VERTICAL_PADDING = "1.25rem";
 export function CodeBlock({
   title,
   code,
+  copyDisabled = false,
   wrap = true,
   collapsedLines = 8
 }: {
   title: string;
   code: string;
+  copyDisabled?: boolean;
   wrap?: boolean;
   collapsedLines?: number;
 }) {
@@ -309,6 +311,7 @@ export function CodeBlock({
         </span>
         <CopyButton
           value={normalizedCode}
+          disabled={copyDisabled}
           label="复制"
           size="xs"
           className="shrink-0 [&_button]:border-transparent [&_button]:bg-transparent [&_button]:text-code-muted [&_button]:shadow-none [&_button]:hover:bg-hover [&_button]:hover:text-code-foreground"

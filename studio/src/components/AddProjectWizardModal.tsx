@@ -335,6 +335,7 @@ export function AddProjectWizardModal({
         name: name.trim() || undefined,
         projectRoot: projectRoot.trim(),
         port: parsedPort,
+        ...CLIENT_PRESET_SETTINGS[clientPreset],
         clientPreset,
         safetyMode,
         handoffAgents: safetyMode === "sandbox-plus-handoff" ? handoffAgents : undefined,
@@ -346,7 +347,6 @@ export function AddProjectWizardModal({
         relayAuthMode: tunnel === "worker-relay" ? relayAuthMode : undefined,
         relayAdminToken: tunnel === "worker-relay" ? relayAdminToken.trim() || undefined : undefined,
         approveRelayBaseUrl: tunnel === "worker-relay" ? relayUrlApproved : undefined,
-        ...CLIENT_PRESET_SETTINGS[clientPreset],
         autoStart
       });
       if (gen !== openGenRef.current) return;
@@ -547,7 +547,7 @@ export function AddProjectWizardModal({
       {step === 1 && (
         <fieldset className="relative space-y-2.5">
           <legend className="text-xs text-muted-foreground mb-2">
-            决定本次想用哪款网页大模型来读这个项目，系统会自动匹配最佳工具数量与返回格式：
+            选择网页或本地 MCP 客户端，向导会自动匹配工具、返回格式和网络方式。
           </legend>
           {CLIENT_PRESETS.map((preset) => {
             const selected = clientPreset === preset.id;

@@ -3,6 +3,13 @@ import { REPO_ROOT, type BridgeStatusSnapshot } from "./bridgeController.js";
 
 export type ClientSnippetsBundle = {
   authMode: "static-bearer" | "relay-jwt";
+  localClients?: {
+    url: string;
+    tokenEnv: string;
+    codex: string;
+    claudeCode: string;
+    cursor: string;
+  };
   superAssistantStdioConfig: string;
   superAssistantHttpConfig: string;
   antigravityMcpConfig: string;
@@ -20,6 +27,23 @@ export function shellQuotePath(filePath: string, platform: NodeJS.Platform = pro
 
 export function superAssistantProxyCommand(configFile: string): string {
   return `npx -y @srbhptl39/mcp-superassistant-proxy@0.1.9 --config ${shellQuotePath(configFile)} --outputTransport streamableHttp`;
+}
+
+function localClientConfigs(port: number): ClientSnippetsBundle["localClients"] {
+  const url = `http://127.0.0.1:${port}/mcp`;
+  const tokenEnv = `REPOSPACE_MCP_TOKEN_${port}`;
+  const json = (server: object) => JSON.stringify({ mcpServers: { repospace: server } }, null, 2);
+  return {
+    url,
+    tokenEnv,
+    codex: [
+      "[mcp_servers.repospace]",
+      `url = "${url}"`,
+      `bearer_token_env_var = "${tokenEnv}"`
+    ].join("\n"),
+    claudeCode: json({ type: "http", url, headers: { Authorization: `Bearer \${${tokenEnv}}` } }),
+    cursor: json({ url, headers: { Authorization: `Bearer \${env:${tokenEnv}}` } })
+  };
 }
 
 export function generateClientSnippets(
@@ -114,6 +138,9 @@ export function generateClientSnippets(
 
   return {
     authMode,
+    localClients: status.running && authMode === "static-bearer" && status.configSummary?.port
+      ? localClientConfigs(status.configSummary.port)
+      : undefined,
     superAssistantStdioConfig,
     superAssistantHttpConfig,
     antigravityMcpConfig,

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Copy, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui";
+import { canCopyValue } from "@/lib/connection";
 import { cn } from "@/lib/utils";
 
 let lastAnnouncement = "";
@@ -25,17 +26,20 @@ function legacyCopyFallback(text: string, hostElement: HTMLElement | null): bool
 
 export function CopyButton({
   value,
+  disabled = false,
   label = "复制",
   ariaLabel,
   className,
   size = "sm"
 }: {
   value: string;
+  disabled?: boolean;
   label?: string;
   ariaLabel?: string;
   className?: string;
   size?: "xs" | "sm" | "default" | "icon";
 }) {
+  const canCopy = canCopyValue(value, disabled);
   const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
   const [statusMessage, setStatusMessage] = React.useState("");
   const buttonRef = React.useRef<HTMLButtonElement>(null);
@@ -61,7 +65,7 @@ export function CopyButton({
   }, []);
 
   async function handleCopy() {
-    if (!value) return;
+    if (!canCopy) return;
     const attemptSeq = ++attemptSeqRef.current;
     const capturedValue = value;
     if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
@@ -77,7 +81,11 @@ export function CopyButton({
       }
     } catch {
       if (!mountedRef.current || attemptSeq !== attemptSeqRef.current) return;
-      ok = legacyCopyFallback(capturedValue, buttonRef.current);
+      try {
+        ok = legacyCopyFallback(capturedValue, buttonRef.current);
+      } catch {
+        ok = false;
+      }
     }
 
     if (!mountedRef.current || attemptSeq !== attemptSeqRef.current) return;
@@ -109,6 +117,8 @@ export function CopyButton({
         type="button"
         variant="outline"
         size={size}
+        disabled={!canCopy}
+        title={!canCopy ? "请先启动服务并显示明文" : undefined}
         onClick={() => void handleCopy()}
         aria-label={size === "icon" ? (ariaLabel ?? label) : undefined}
         data-copied={state === "copied" ? "" : undefined}

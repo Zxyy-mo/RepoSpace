@@ -521,7 +521,7 @@ export function StudioDashboard({
   }
 
   async function handleToggleSecrets() {
-    if (!selectedProject || loadedProjectId !== selectedProject.id || busyAction === "stop") return;
+    if (!selectedProject || loadedProjectId !== selectedProject.id || busyAction !== null) return;
     const next = !revealSecrets;
     if (!next) {
       clearPlaintextCredentials();
@@ -571,6 +571,7 @@ export function StudioDashboard({
     }
 
     setBusyAction("start");
+    clearPlaintextCredentials();
     setBanner(null);
     setExportedInfo(null);
     try {
@@ -615,7 +616,6 @@ export function StudioDashboard({
       }
 
       inspectSeqRef.current += 1;
-      const startRevealGen = revealGenRef.current;
       const cfg = result.status.configSummary;
       const appliedForm: ConfigFormValues = {
         ...submittedForm,
@@ -625,9 +625,9 @@ export function StudioDashboard({
         allowedOriginsText: (cfg?.allowedOrigins ?? origins).join(", "),
         relayAdminToken: ""
       };
-      setStatus(result.status);
-      setSnippets(result.snippets);
-      setRevealSecrets(true);
+      setStatus({ ...result.status, token: undefined });
+      setSnippets(maskSnippetsSynchronously(result.snippets));
+      setRevealSecrets(false);
       setFormValues(appliedForm);
       setFormBaseline(appliedForm);
       pushNotice(
@@ -636,7 +636,7 @@ export function StudioDashboard({
       );
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
-      await loadProjectContext(targetProject, startRevealGen === revealGenRef.current, false);
+      await loadProjectContext(targetProject, false, false);
     } catch (error) {
       if (error instanceof StudioApiError && error.status === 401) {
         onSignedOut();
@@ -692,6 +692,7 @@ export function StudioDashboard({
     const targetProject = selectedProject;
     const visitGen = visitGenRef.current;
     setBusyAction("rotate");
+    clearPlaintextCredentials();
     setExportedInfo(null);
     setBanner(null);
     try {
@@ -706,15 +707,14 @@ export function StudioDashboard({
         return;
       }
       inspectSeqRef.current += 1;
-      const rotateRevealGen = revealGenRef.current;
-      setStatus(result.status);
-      setSnippets(result.snippets);
-      setRevealSecrets(true);
+      setStatus({ ...result.status, token: undefined });
+      setSnippets(maskSnippetsSynchronously(result.snippets));
+      setRevealSecrets(false);
       handleFormPatch({ relayAdminToken: "" });
       pushNotice("success", "Bearer Token 已安全轮换并重启（原有命令策略完整保留），请在客户端更新配置。");
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
-      await loadProjectContext(targetProject, rotateRevealGen === revealGenRef.current, false);
+      await loadProjectContext(targetProject, false, false);
     } catch (error) {
       if (visitGen === visitGenRef.current) {
         pushNotice("destructive", error instanceof Error ? error.message : "轮换密钥失败");

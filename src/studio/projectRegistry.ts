@@ -14,6 +14,7 @@ import {
   type TunnelMode,
   writePrivateFileAtomic
 } from "../control/bridgeController.js";
+import { openRegularFile } from "../utils/safeFile.js";
 import { normalizeRelayProxyUrl } from "../net/envProxy.js";
 import { CLIENT_PRESET_SETTINGS } from "../control/clientPresetSettings.js";
 
@@ -97,6 +98,14 @@ export function defaultStudioRegistryPath(): string {
   return path.join(defaultStudioRegistryDir(), "studio-projects.json");
 }
 
+function presetDefaults(preset: ClientPreset, tunnel: TunnelMode = CLIENT_PRESET_SETTINGS[preset].tunnel) {
+  return {
+    ...CLIENT_PRESET_SETTINGS[preset],
+    tunnel,
+    relayAuthMode: tunnel === "worker-relay" ? (preset === "gemini-devmode" ? "oauth" : "bearer") : undefined
+  };
+}
+
 export class StudioProjectRegistry {
   private readonly registryPath: string;
   private readonly registryDir: string;
@@ -176,13 +185,12 @@ export class StudioProjectRegistry {
       throw new Error("示例目录必须是本地文件夹，不能使用符号链接。");
     }
     // Copy only the shipped fixture, never local changes such as .env or runtime state.
-    const source = path.join(REPO_ROOT, "examples", "first-project", "note.txt");
-    if (!(await fs.lstat(source)).isFile() || await fs.realpath(source) !== path.join(await fs.realpath(REPO_ROOT), "examples", "first-project", "note.txt")) {
-      throw new Error("示例文件无效，请检查 RepoSpace 安装目录。");
-    }
+    const source = path.join(await fs.realpath(REPO_ROOT), "examples", "first-project", "note.txt");
+    const handle = await openRegularFile(source, { singleLink: true });
+    const contents = await handle.readFile().finally(() => handle.close());
     const copy = await fs.mkdtemp(path.join(samples, "first-project-"));
     try {
-      await fs.copyFile(source, path.join(copy, "note.txt"));
+      await fs.writeFile(path.join(copy, "note.txt"), contents, { mode: 0o600, flag: "wx" });
       return copy;
     } catch (error) {
       await fs.rm(copy, { recursive: true, force: true });
@@ -208,7 +216,6 @@ export class StudioProjectRegistry {
         port,
         clientPreset: "gemini-superassistant",
         safetyMode: "read-only-strict",
-        tunnel: "none",
         ...CLIENT_PRESET_SETTINGS["gemini-superassistant"],
         allowedOrigins: [
           "https://chatgpt.com",
@@ -255,11 +262,7 @@ export class StudioProjectRegistry {
       }
 
       const preset = input.clientPreset ?? "gemini-superassistant";
-      const settings = CLIENT_PRESET_SETTINGS[preset];
-      const isSuperAssistant = preset === "gemini-superassistant";
-      const tunnel = input.tunnel ?? (isSuperAssistant ? "none" : "worker-relay");
-      const relayAuthMode: RelayAuthMode | undefined =
-        input.relayAuthMode ?? (tunnel === "worker-relay" ? (preset === "gemini-devmode" ? "oauth" : "bearer") : undefined);
+      const settings = presetDefaults(preset, input.tunnel);
       const now = new Date().toISOString();
       const record: StudioProjectRecord = StudioProjectRecordSchema.parse({
         id: `proj_${randomBytes(6).toString("hex")}`,
@@ -269,12 +272,12 @@ export class StudioProjectRegistry {
         clientPreset: preset,
         safetyMode: input.safetyMode ?? "read-only-strict",
         handoffAgents: input.handoffAgents,
-        tunnel,
+        tunnel: settings.tunnel,
         publicBaseUrl: input.publicBaseUrl?.trim() || undefined,
         relayBaseUrl: input.relayBaseUrl?.trim() || undefined,
         relayProxyUrl: input.relayProxyUrl?.trim() ? normalizeRelayProxyUrl(input.relayProxyUrl) : undefined,
         relayConnectorId: input.relayConnectorId?.trim() || undefined,
-        relayAuthMode,
+        relayAuthMode: input.relayAuthMode ?? settings.relayAuthMode,
         toolProfile: input.toolProfile ?? settings.toolProfile,
         toolResultMode: input.toolResultMode ?? settings.toolResultMode,
         sessionMode: input.sessionMode ?? settings.sessionMode,
@@ -310,7 +313,7 @@ export class StudioProjectRegistry {
       const updated: StudioProjectRecord = StudioProjectRecordSchema.parse({
         ...current,
         ...(patch.clientPreset && patch.clientPreset !== current.clientPreset
-          ? CLIENT_PRESET_SETTINGS[patch.clientPreset]
+          ? presetDefaults(patch.clientPreset, patch.tunnel)
           : {}),
         ...definedPatch,
         name: definedPatch.name !== undefined ? definedPatch.name.trim() || current.name : current.name,
@@ -356,7 +359,7 @@ export class StudioProjectRegistry {
         const updated: StudioProjectRecord = StudioProjectRecordSchema.parse({
           ...current,
           ...(input.clientPreset && input.clientPreset !== current.clientPreset
-            ? CLIENT_PRESET_SETTINGS[input.clientPreset]
+            ? presetDefaults(input.clientPreset, input.tunnel)
             : {}),
           ...(input.name ? { name: input.name.trim() || current.name } : {}),
           ...(input.port !== undefined && input.port !== studioPort ? { port: input.port } : {}),
@@ -391,7 +394,7 @@ export class StudioProjectRegistry {
         ? input.port
         : await allocateAvailablePort(usedPorts, studioPort);
       const preset = input.clientPreset ?? "gemini-superassistant";
-      const settings = CLIENT_PRESET_SETTINGS[preset];
+      const settings = presetDefaults(preset, input.tunnel);
       const record: StudioProjectRecord = StudioProjectRecordSchema.parse({
         id: `proj_${randomBytes(6).toString("hex")}`,
         name: input.name?.trim() || path.basename(resolvedRoot) || "project",
@@ -400,12 +403,12 @@ export class StudioProjectRegistry {
         clientPreset: preset,
         safetyMode: input.safetyMode ?? "read-only-strict",
         handoffAgents: input.handoffAgents,
-        tunnel: input.tunnel ?? "none",
+        tunnel: settings.tunnel,
         publicBaseUrl: input.publicBaseUrl?.trim() || undefined,
         relayBaseUrl: input.relayBaseUrl?.trim() || undefined,
         relayProxyUrl: input.relayProxyUrl?.trim() ? normalizeRelayProxyUrl(input.relayProxyUrl) : undefined,
         relayConnectorId: input.relayConnectorId?.trim() || undefined,
-        relayAuthMode: input.relayAuthMode,
+        relayAuthMode: input.relayAuthMode ?? settings.relayAuthMode,
         toolProfile: input.toolProfile ?? settings.toolProfile,
         toolResultMode: input.toolResultMode ?? settings.toolResultMode,
         sessionMode: input.sessionMode ?? settings.sessionMode,

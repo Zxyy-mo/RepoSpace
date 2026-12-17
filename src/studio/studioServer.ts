@@ -58,7 +58,8 @@ import {
   defaultStudioRegistryPath,
   type StudioProjectRecord
 } from "./projectRegistry.js";
-import { canExportToExtension } from "../control/exportPolicy.js";
+import { CLIENT_PRESET_SETTINGS } from "../control/clientPresetSettings.js";
+import { canExportToExtension, isStaticBearerToken } from "../control/exportPolicy.js";
 import { secretEquals } from "../utils/secretEquals.js";
 import { TaskNotifications } from "./taskNotifications.js";
 import { readJsonRequestBody, RequestBodyError } from "../server/requestBody.js";
@@ -109,7 +110,7 @@ const BridgeStartRequestSchema = z.object({
   projectRoot: z.string().min(1).max(4096),
   clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
   safetyMode: SafetyModeSchema.optional(),
-  tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).default("none"),
+  tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   publicBaseUrl: z.string().url().optional().or(z.literal("")),
   relayBaseUrl: z.string().url().optional().or(z.literal("")),
@@ -571,6 +572,7 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/bridge/start" && method === "POST") {
     const parsed = await readApiBody(req, BridgeStartRequestSchema);
+    const tunnel = parsed.tunnel ?? CLIENT_PRESET_SETTINGS[parsed.clientPreset ?? "gemini-superassistant"].tunnel;
     const safetyOverrides = safetyModePolicyOverrides(parsed.safetyMode);
     const approvedRelayUrls = [
       ...configuredTrustedRelayUrls,
@@ -583,7 +585,7 @@ async function handleApiRequest(context: {
       safetyMode: parsed.safetyMode,
       handoffAgents: parsed.handoffAgents,
       ...safetyOverrides,
-      tunnel: parsed.tunnel,
+      tunnel,
       port: parsed.port,
       publicBaseUrl: parsed.publicBaseUrl || undefined,
       relayBaseUrl: parsed.relayBaseUrl || undefined,
@@ -622,7 +624,7 @@ async function handleApiRequest(context: {
           clientPreset: parsed.clientPreset,
           safetyMode: parsed.safetyMode,
           ...(parsed.handoffAgents !== undefined ? { handoffAgents: parsed.handoffAgents } : {}),
-          tunnel: parsed.tunnel,
+          tunnel,
           publicBaseUrl: parsed.publicBaseUrl || undefined,
           relayBaseUrl: parsed.relayBaseUrl || undefined,
           ...(parsed.relayProxyUrl !== undefined ? { relayProxyUrl: parsed.relayProxyUrl } : {}),
@@ -1076,7 +1078,7 @@ async function handleApiRequest(context: {
       );
     }
     if (body.target === "superassistant-http" &&
-        (fullStatus.configSummary?.authMode !== "static-bearer" || !fullStatus.token?.trim() || !fullStatus.localMcpUrl)) {
+        (fullStatus.configSummary?.authMode !== "static-bearer" || !isStaticBearerToken(fullStatus.token) || !fullStatus.localMcpUrl)) {
       throw new StudioHttpError(400, "未找到有效的静态 Bearer Token 或 HTTP 端点，请重启服务后重试。");
     }
     const snippets = generateClientSnippets(fullStatus, { projectRoot, maskSecret: false });
@@ -1102,7 +1104,7 @@ async function handleApiRequest(context: {
     for (const proj of allProjects) {
       if (!filterSet.has(proj.id)) continue;
       const status = await getBridgeStatus({ projectRoot: proj.projectRoot, includeSecret: true });
-      if (!canExportToExtension(proj.safetyMode, status) || !status.token) continue;
+      if (!canExportToExtension(proj.safetyMode, status) || !isStaticBearerToken(status.token)) continue;
       exportedProjectIds.push(proj.id);
       entries.push({
         name: proj.name,

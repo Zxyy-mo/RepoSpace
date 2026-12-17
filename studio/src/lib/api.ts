@@ -201,6 +201,13 @@ export type EnvironmentInspection = {
 
 export type ClientSnippetsBundle = {
   authMode?: "static-bearer" | "relay-jwt";
+  localClients?: {
+    url: string;
+    tokenEnv: string;
+    codex: string;
+    claudeCode: string;
+    cursor: string;
+  };
   superAssistantStdioConfig: string;
   superAssistantHttpConfig: string;
   antigravityMcpConfig: string;

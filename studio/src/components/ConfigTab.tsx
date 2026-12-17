@@ -248,7 +248,7 @@ export function ConfigTab({
       {/* 4. Network & Advanced */}
       <ConfigSection
         title="4 · 网络外接方式与高级参数"
-        description="仅本机搭配扩展使用选“仅本机”；连云端原生远端 MCP 时选择隧道或 Worker Relay。"
+        description="本地 MCP 客户端或浏览器扩展默认选「仅本机」。远端 MCP 客户端可使用隧道或 Worker Relay。"
       >
         <div className="space-y-4">
           <fieldset className="relative grid grid-cols-1 gap-2 sm:grid-cols-2">

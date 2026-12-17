@@ -396,10 +396,10 @@ export function resolveStatePaths(options: BridgeLocation): {
 export function applyPresetDefaults(options: BridgeStartOptions): BridgeStartOptions {
   const merged: BridgeStartOptions = { ...options };
   const clientPreset = options.clientPreset;
-  const safetyMode = options.safetyMode;
 
   if (clientPreset) {
     const settings = CLIENT_PRESET_SETTINGS[clientPreset];
+    merged.tunnel ??= settings.tunnel;
     merged.toolProfile ??= settings.toolProfile;
     merged.toolResultMode ??= settings.toolResultMode;
     merged.sessionMode ??= settings.sessionMode;
@@ -407,12 +407,14 @@ export function applyPresetDefaults(options: BridgeStartOptions): BridgeStartOpt
     merged.maxBatchReadBytes ??= settings.maxBatchReadBytes;
     merged.maxOutputBytes ??= settings.maxOutputBytes;
   }
-  if (clientPreset === "gemini-superassistant" || clientPreset === "local-cli") {
-    merged.tunnel ??= "none";
+  if (clientPreset === "local-cli") {
+    merged.host ??= "127.0.0.1";
+    merged.safetyMode ??= "read-only-strict";
   } else if (clientPreset === "gemini-devmode" && merged.tunnel === "worker-relay") {
     merged.relayAuthMode ??= "oauth";
   }
 
+  const safetyMode = merged.safetyMode;
   if (safetyMode === "read-only-strict") {
     merged.allowExec ??= false;
     merged.codexHandoff ??= false;

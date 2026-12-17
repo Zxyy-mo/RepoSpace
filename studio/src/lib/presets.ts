@@ -23,7 +23,7 @@ export const CLIENT_PRESETS: ClientPresetOption[] = [
     badgeVariant: "success",
     description:
       "适合未开通 devmode 或坚持零公网暴露；兼容独立第三方开源扩展 MCP-SuperAssistant (MIT)，自动启用精简 6~9 工具与 64KB 预算。",
-    recommendedTunnel: "none",
+    recommendedTunnel: CLIENT_PRESET_SETTINGS["gemini-superassistant"].tunnel,
     recommendedRelayAuthMode: "bearer"
   },
   {
@@ -34,18 +34,28 @@ export const CLIENT_PRESETS: ClientPresetOption[] = [
     badgeVariant: "info",
     description:
       "适合已开通 gemini.google.com/devmode 的个人账号；搭配 Cloudflare Worker Relay 自动开启按项目隔离的 OAuth 2.1 (PKCE + DCR / 手动 Client) 与本地公钥验签。",
-    recommendedTunnel: "worker-relay",
+    recommendedTunnel: CLIENT_PRESET_SETTINGS["gemini-devmode"].tunnel,
     recommendedRelayAuthMode: "oauth"
   },
   {
+    id: "local-cli",
+    title: "本地 MCP 客户端（Codex / Claude Code / Cursor 等）",
+    shortLabel: "本地 MCP",
+    badge: "仅本机 · 免扩展",
+    badgeVariant: "success",
+    description: "默认通过 127.0.0.1 让本地客户端按需只读代码。无需开启 Agent Handoff 派发改动。",
+    recommendedTunnel: CLIENT_PRESET_SETTINGS["local-cli"].tunnel,
+    recommendedRelayAuthMode: "bearer"
+  },
+  {
     id: "chatgpt",
-    title: "ChatGPT / 通用 Streamable HTTP MCP",
+    title: "ChatGPT / 远端 Streamable HTTP MCP",
     shortLabel: "ChatGPT / 远端",
     badge: "免扩展 · 原生 FC · 通用远端",
     badgeVariant: "outline",
     description:
       "兼容 ChatGPT 或其他支持 Bearer Token 的远端 Streamable HTTP 客户端，配合 Quick Tunnel 或 Cloudflare Worker Relay 固定 URL 使用。",
-    recommendedTunnel: "worker-relay",
+    recommendedTunnel: CLIENT_PRESET_SETTINGS.chatgpt.tunnel,
     recommendedRelayAuthMode: "bearer"
   }
 ];
@@ -127,7 +137,7 @@ export const TUNNEL_MODES: Array<{
     id: "none",
     title: "仅本机 127.0.0.1",
     shortLabel: "仅本机",
-    description: "零公网暴露，搭配第三方 Chrome 扩展 MCP-SuperAssistant 在本机中转使用。"
+    description: "本地 MCP 客户端可直连，也可配合 Chrome 扩展的本机代理使用。"
   },
   {
     id: "cloudflare",
@@ -170,7 +180,6 @@ export const READ_ONLY_TOOL_SET = new Set([
 ]);
 
 export function presetShortLabel(preset: ClientPreset | undefined): string {
-  if (preset === "local-cli") return "本地 CLI";
   return CLIENT_PRESETS.find((item) => item.id === preset)?.shortLabel ?? "Gemini · 扩展";
 }
 

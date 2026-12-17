@@ -92,7 +92,8 @@ export function ConnectTab({
 }) {
   const isRunning = Boolean(status?.running);
   const exposedTools = status?.toolNames ?? [];
-  const isSuperAssistantMode = project.clientPreset === "gemini-superassistant";
+  const activePreset = status?.running ? status.clientPreset ?? project.clientPreset : project.clientPreset;
+  const isSuperAssistantMode = activePreset === "gemini-superassistant";
   const isOAuthRelayMode = Boolean(
     snippets?.authMode === "relay-jwt" ||
     status?.configSummary?.authMode === "relay-jwt" ||
@@ -253,7 +254,11 @@ export function ConnectTab({
     }
   }
 
-  const endpointUrl = snippets?.remoteHttpEndpoint ?? `http://127.0.0.1:${project.port}/mcp`;
+  const isLocalClient = activePreset === "local-cli" && !isOAuthRelayMode;
+  const loopbackUrl = `http://127.0.0.1:${project.port}/mcp`;
+  const endpointUrl = isLocalClient
+    ? snippets?.localClients?.url ?? loopbackUrl
+    : snippets?.remoteHttpEndpoint ?? loopbackUrl;
   const safeEndpointUrl = validateHttpEndpoint(endpointUrl);
   const hasGeneratedToken = Boolean(
     !isOAuthRelayMode &&
@@ -394,18 +399,20 @@ export function ConnectTab({
             ? "导出配置并启动本地代理（MCP-SuperAssistant）"
             : isOAuthRelayMode
               ? "在 Gemini Connected Apps / DevMode 中完成 OAuth 2.1 绑定"
-              : "复制远端 MCP 接入凭证"
+              : isLocalClient ? "连接本地 MCP 客户端" : "复制远端 MCP 接入凭证"
         }
         description={
           isSuperAssistantMode
             ? "MCP-SuperAssistant 为独立第三方开源扩展（MIT），RepoSpace 仅提供标准 MCP 端点与兼容配置，不捆绑其代码。"
             : isOAuthRelayMode
               ? "当前项目使用按 Connector 隔离的 Cloudflare Worker OAuth 2.1（支持 DCR 自动注册与手动 Client ID/Secret 兜底），无需粘贴静态 Bearer Token。"
-              : "将下方 URL 与 Bearer Token 填入你的远端 MCP 客户端即可直连。"
+              : isLocalClient
+                ? "通过 Streamable HTTP 让本地客户端按需读取代码。极致只读即可使用，无需在「模式配置」中开启 Agent Handoff 派发改动。"
+                : "将下方 URL 与 Bearer Token 填入你的远端 MCP 客户端即可直连。"
         }
         action={
           !isOAuthRelayMode ? (
-            <Button variant="ghost" size="sm" aria-pressed={revealSecrets} onClick={onToggleSecrets}>
+            <Button variant="ghost" size="sm" disabled={!isRunning || busyAction !== null} aria-pressed={revealSecrets} onClick={onToggleSecrets}>
               {revealSecrets ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
               {revealSecrets ? "隐藏密钥" : "显示明文"}
             </Button>
@@ -421,10 +428,10 @@ export function ConnectTab({
                 </>
               ) : hasGeneratedToken ? (
                 <>
-                  当前服务处于<strong>已停止</strong>状态（下方为上次运行的配置预览）。启动后会生成本次新的 Bearer Token，再导出配置文件。
+                  当前服务处于<strong>已停止</strong>状态。请启动服务后使用本次生成的新凭证。
                 </>
               ) : (
-                <>服务尚未启动。启动后会为该项目生成独立的 Bearer Token，即可一键写入配置文件。</>
+                <>服务尚未启动。启动后会为该项目生成独立的 Bearer Token。</>
               )}
             </span>
             <Button size="xs" className="shrink-0" onClick={onStart} disabled={busyAction !== null}>
@@ -432,6 +439,13 @@ export function ConnectTab({
               {busyAction === "start" ? "启动中..." : "启动服务"}
             </Button>
           </Alert>
+        )}
+
+        {isRunning && !isOAuthRelayMode && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {!revealSecrets && "复制凭证或配置片段前请先点击「显示明文」。"}
+            服务重启或轮换密钥后，请更新客户端配置和环境变量。
+          </p>
         )}
 
         {isSuperAssistantMode && snippets ? (
@@ -491,6 +505,7 @@ export function ConnectTab({
 
             {saTransport === "stdio" && !hasRuntimeConfig ? null : (
               <CodeBlock
+                copyDisabled={!hasUsableCredential}
                 title={
                   saTransport === "http"
                     ? "2A · mcp-superassistant.config.json（Streamable HTTP · 推荐）"
@@ -718,8 +733,29 @@ export function ConnectTab({
                 </div>
               </Alert>
             )}
-            <CodeBlock title="MCP Server URL" code={snippets.remoteHttpEndpoint} />
-            <CodeBlock title="Authorization Header" code={`Bearer ${snippets.bearerToken}`} />
+            {isLocalClient && (status?.safetyMode ?? project.safetyMode) !== "read-only-strict" && (
+              <Alert variant="warning">
+                此项目并非极致只读。客户端会获得当前模式开放的全部工具，请先在「模式配置」核对授权范围。
+              </Alert>
+            )}
+            {!isLocalClient && <CodeBlock title="MCP Server URL" code={endpointUrl} />}
+            {isRunning && hasGeneratedToken && (
+              <>
+                <CodeBlock
+                  title="裸 Bearer Token（不含 Bearer 前缀）"
+                  code={snippets.bearerToken}
+                  copyDisabled={!hasUsableCredential}
+                />
+                <CodeBlock
+                  title="完整 Authorization 请求头"
+                  code={`Authorization: Bearer ${snippets.bearerToken}`}
+                  copyDisabled={!hasUsableCredential}
+                />
+                {isLocalClient && snippets.localClients && (
+                  <LocalClientSetup configs={snippets.localClients} copyDisabled={!hasUsableCredential} />
+                )}
+              </>
+            )}
           </>
         ) : null}
       </Step>
@@ -778,11 +814,35 @@ export function ConnectTab({
                       : "curl tools/list 验证模板（需先启动并显示明文）"
               }
               code={curlVerifyCmd}
+              copyDisabled={!isOAuthRelayMode && !hasUsableCredential}
             />
           </div>
         </details>
       </Step>
     </ol>
+  );
+}
+
+function LocalClientSetup({ configs, copyDisabled }: {
+  configs: NonNullable<ClientSnippetsBundle["localClients"]>;
+  copyDisabled: boolean;
+}) {
+  return (
+    <div className="space-y-3">
+      <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed">
+        <li>
+          在启动客户端的环境中设置 <code className="font-mono">{configs.tokenEnv}</code>，值填上方裸 Token。
+          请勿将密钥写入仓库。
+        </li>
+        <li>
+          选择对应的配置片段，合并到已有配置中。保留环境变量引用，重启客户端使变量生效。
+        </li>
+        <li>在客户端确认已连接 repospace，尝试列出项目根目录。</li>
+      </ol>
+      <CodeBlock title="Codex CLI · ~/.codex/config.toml" code={configs.codex} copyDisabled={copyDisabled} />
+      <CodeBlock title="Claude Code · 客户端项目根目录的 .mcp.json" code={configs.claudeCode} copyDisabled={copyDisabled} />
+      <CodeBlock title="Cursor · ~/.cursor/mcp.json" code={configs.cursor} copyDisabled={copyDisabled} />
+    </div>
   );
 }
 

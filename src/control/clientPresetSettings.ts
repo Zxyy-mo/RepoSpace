@@ -10,12 +10,13 @@ const fullSettings = {
 export const CLIENT_PRESET_SETTINGS = {
   "gemini-superassistant": {
     ...fullSettings,
+    tunnel: "none",
     toolProfile: "compact",
     maxReadBytes: 65536,
     maxBatchReadBytes: 131072,
     maxOutputBytes: 65536
   },
-  "gemini-devmode": fullSettings,
-  "local-cli": fullSettings,
-  chatgpt: fullSettings
+  "gemini-devmode": { ...fullSettings, tunnel: "worker-relay" },
+  "local-cli": { ...fullSettings, tunnel: "none" },
+  chatgpt: { ...fullSettings, tunnel: "worker-relay" }
 } as const;

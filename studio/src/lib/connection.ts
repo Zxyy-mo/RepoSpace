@@ -1,5 +1,10 @@
 import type { BridgeStatusSnapshot, ExportReceipt, ExportTarget, SafetyMode } from "./api";
 
+export function canCopyValue(value: string, disabled = false): boolean {
+  const placeholder = /••••••|<[^<>\s]*(?:TOKEN|OAUTH|SECRET)[^<>\s]*>/i;
+  return !disabled && Boolean(value.trim()) && !placeholder.test(value);
+}
+
 export type ProjectExport = ExportReceipt & { projectId: string };
 
 export function currentExport(
