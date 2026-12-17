@@ -1,6 +1,6 @@
 # RepoSpace 入门图解
 
-[返回中文首页](../README.zh-CN.md) · [看 58 秒演示](assets/gemini-devmode.mp4) · [遇到问题](#遇到问题)
+[返回中文首页](../README.zh-CN.md) · [下载 58 秒演示](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) · [遇到问题](#遇到问题)
 
 **让 Gemini 读到你刚保存的本地文件。** 你在电脑上改一条取书提醒，点保存，再问 Gemini 几点去取书。如果它能读出你刚改的时间，就说明连接成功了。全程不用写代码、学 Git 或安装 Docker。
 
@@ -8,7 +8,8 @@
 
 | 你想怎么用 | 跟着哪里做 |
 | --- | --- |
-| 第一次试用，不想配置云服务 | **推荐**。按第 1 至 6 步操作，用第三方 Chrome 扩展连接本机。无需开通 Gemini DevMode。 |
+| 已有本地客户端（Codex / Claude Code / Cursor），想最快验通 | 做完第 1、2 步后，在 Studio 选「**本地 MCP 客户端（Codex / Claude Code / Cursor 等）**」（默认 `127.0.0.1`，无需公网、无需 Agent Handoff），点「显示明文」按页面指引填入 `REPOSPACE_MCP_TOKEN_<端口>` 环境变量即可。 |
+| 第一次试用 Gemini 网页版，不想配置云服务 | **推荐**。按第 1 至 6 步操作，用第三方 Chrome 扩展连接本机。无需开通 Gemini DevMode。 |
 | 已经开通 Gemini DevMode，想和视频里的操作一致 | 先做第 1、2 步，再看[免扩展接入](#免扩展接入)。需要自己的 Cloudflare 中继。 |
 
 > 练习时只选下面的示例文件夹。即使项目只在本机监听，Gemini 仍会收到工具返回的内容。不要选整个桌面、用户主目录或存放密钥的文件夹。
@@ -17,9 +18,9 @@
 
 1. 打开 [Node.js 下载页](https://nodejs.org/zh-cn/download)，选 **24.x LTS** 和你的操作系统。Windows 下载 `.msi`，macOS 下载 `.pkg`，双击安装。已有 Node.js 22.18 及以上的 22.x、24.x 或 26.x 可以跳过。
 2. 在本项目的 GitHub 首页点绿色 **Code → Download ZIP**。下载后先解压，打开能同时看到 `package.json`、`start.cmd`、`start.sh` 的那一层。下文称它为**程序目录**。
-3. 在程序目录中打开 `examples`，把里面的 **`first-project` 整个文件夹**复制到桌面。它就是接下来要分享给 Gemini 的**练习目录**。
+3. **准备练习目录（推荐直接用 Studio 一键创建）。** 第 3 步打开 Studio 后，欢迎页提供 **「试用示例项目」** 按钮，会自动把 [note.txt](../examples/first-project/note.txt) 复制到你用户目录下的独立隔离副本（`~/.repospace/samples/first-project-*`）并自动填入向导，无需手动复制。若想手动准备，请把 `examples/first-project` 复制到普通本地目录（Windows 建议如 `C:\repospace-demo`，避开 OneDrive 同步桌面或网络盘，以免触发系统重解析点拦截）。
 
-打开桌面上的 `first-project`，里面应该只有 [note.txt](../examples/first-project/note.txt)。如果你用的是旧版，也可以手动新建这个文件夹和纯文本文件，写入下面这行。
+打开练习目录里的 `note.txt`，内容应为下面这行：
 
 ```text
 周六下午三点，去海棠书店取书。
@@ -44,11 +45,14 @@
 
 ## 3. 让 Studio 只开放练习目录
 
-在左侧 **我的项目** 旁点 **＋**（添加映射项目）。如果已有一个和程序目录同名的项目，也请点 **＋** 新建。
+首次打开 Studio 时，项目列表为空（仅在命令行显式传入 `--project-root` 时才会预登记目录）。
+
+- **最快方式**：直接点欢迎页的 **试用示例项目**，Studio 会自动把示例 `note.txt` 复制到 `~/.repospace/samples/first-project-*` 并打开向导、预填目录。
+- **手动添加**：或在左侧 **我的项目** 旁点 **＋**（添加映射项目）。
 
 ![Studio 左侧的“我的项目”一行，最右边是添加按钮](assets/guide/add-project.png)
 
-**① 选择目录。** 点「选择文件夹」，选桌面上的 `first-project`。如果没有弹出选择窗口，Windows 可右键文件夹选择「复制文件地址」，粘贴后去掉首尾双引号。Mac 可选中文件夹，按 ⌥ + ⌘ + C 复制路径。端口保留自动分配的值。
+**① 选择目录。** 如果点了「试用示例项目」，这里已自动填好独立副本路径；若手动添加，点「选择文件夹」选中你的练习目录（Windows 请选普通本地目录，避开 OneDrive 同步目录）。如果没有弹出选择窗口，Windows 可右键文件夹选择「复制文件地址」，粘贴后去掉首尾双引号。Mac 可选中文件夹，按 ⌥ + ⌘ + C 复制路径。端口保留自动分配的值。
 
 ![选择目录，点击路径框右侧的选择文件夹](assets/guide/folder.png)
 
@@ -75,7 +79,7 @@
 ### 在 Studio 里复制启动命令
 
 1. 进入 **快速接入 → 步骤 2**，保留 **HTTP（推荐）**，点 **一键写入配置文件**。
-2. 看到「已写入」后，找到 **2B · 在终端运行本地代理**，点该行右侧的 **复制**。上面的 **2A** 是配置内容，请跳过。无需点「显示明文」。
+2. 看到「已写入」后，**2B · 在终端运行本地代理** 才会解锁可用，点该行右侧的 **复制**。上面的 **2A** 是配置内容，请跳过（未点「显示明文」前默认锁定复制，防止误复制脱敏占位符）。注意：切换项目、切换传输方式、停止服务或轮换密钥后，需要先重新点「一键写入配置文件」再复制新命令。
 3. **新开一个窗口 B**。Windows 按 Win + R，输入 `cmd` 后回车。Mac 在终端按 ⌘ + N。粘贴刚复制的整条命令，按回车，保持窗口运行。
 
 ![步骤 2 上方是写入配置文件按钮，下方 2B 右侧是复制按钮。图中已遮住配置和命令。](assets/guide/proxy.png)
@@ -101,7 +105,7 @@ http://localhost:3006/mcp
 
 出现工具卡片时，核对工具是 `read_file`、路径是 `note.txt`，再点 **Run**。若结果停在卡片里，点 **Insert** 把结果放入输入框，再发送给 Gemini。
 
-**第一次**应该读到「周六下午三点，去海棠书店取书。」接下来用记事本或文本编辑打开**桌面副本**里的 `note.txt`，把「三点」改成「五点」，按 Ctrl + S 或 ⌘ + S 保存。保持文件名不变。
+**第一次**应该读到「周六下午三点，去海棠书店取书。」接下来用记事本或文本编辑打开你的**练习目录副本**（Studio 显示的路径，如 `~/.repospace/samples/first-project-*` 或你复制的本地目录）里的 `note.txt`，把「三点」改成「五点」，按 Ctrl + S 或 ⌘ + S 保存。保持文件名不变。
 
 再发一条消息。
 
@@ -111,13 +115,13 @@ http://localhost:3006/mcp
 
 ## 6. 换成自己的项目，或结束使用
 
-- **换项目**　先在扩展里断开连接，在窗口 B 按 Ctrl + C 停止代理。回 Studio 选中练习项目，点「停止服务」。再从第 3 步开始，选你自己的项目文件夹，重新写入配置并用新项目的 **2B** 命令启动代理。
+- **换项目 / 多项目**　先在扩展里断开连接，在窗口 B 按 Ctrl + C 停止代理。回 Studio 选中练习项目，点「停止服务」。再从第 3 步开始，选你自己的项目文件夹，重新写入配置并用新项目的 **2B** 命令启动代理。如需一次暴露多个项目给扩展，可在「多项目联合导出」里**逐项勾选**运行中的极致只读项目后导出。
 - **结束使用**　按上面的顺序断开扩展、停止代理和项目，最后在窗口 A 按 Ctrl + C 退出 Studio。只关浏览器标签页，终端里的程序可能还在运行。
-- **下次使用**　按第 2 步打开 Studio，选中已有项目，点「启动服务」。按第 4 步重新写入配置、启动代理并连接扩展。无需再次添加同一目录。
+- **下次使用**　按第 2 步打开 Studio，选中已有项目，点「启动服务」。按第 4 步重新写入配置、启动代理并连接扩展；若用本地 MCP 客户端，需按新令牌更新 `REPOSPACE_MCP_TOKEN_<端口>` 环境变量。无需再次添加同一目录。
 
 ## 免扩展接入
 
-这条路线对应[视频中的接入流程](assets/gemini-devmode-full.mp4)。需要账号可用的 [Gemini DevMode](https://gemini.google.com/devmode) 和自己管理的 Cloudflare Worker。确认能添加自定义应用再继续。**使用这条路线无需运行窗口 B 的代理。**
+这条路线对应[视频中的接入流程](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode-full.mp4)。需要账号可用的 [Gemini DevMode](https://gemini.google.com/devmode) 和自己管理的 Cloudflare Worker。确认能添加自定义应用再继续。**使用这条路线无需运行窗口 B 的代理。**
 
 1. **准备中继。** 已有可用的 RepoSpace Worker 可以跳过部署。首次部署请先阅读 [Worker 部署说明](13-worker-relay.md#deploying-the-worker)。在程序目录另开终端，运行 `npm run relay:deploy`，按提示登录 Cloudflare。它会在你的账户下部署服务。摘要默认隐藏密钥。确认终端没有录屏或共享后，按提示选择显示明文，将 Worker 地址、管理员令牌和授权密码分别存入密码管理器。
 2. **添加项目。** 在 Studio 点「＋」，选练习目录，第二步改选 **Gemini 官方 DevMode / Connected Apps**，第三步保留 **极致只读**。第四步选 **Cloudflare Worker Relay** 和 **OAuth 2.1 + PKCE**。填自己的 Worker Base URL，核对域名，确认它属于自己，再用 `RELAY_ADMIN_TOKEN` 配对。点「创建并立即启动」。
@@ -130,12 +134,13 @@ http://localhost:3006/mcp
 | 看到的情况 | 先试这一步 |
 | --- | --- |
 | 找不到 `node`、`npm` 或 `npx` | 安装 Node.js 后关闭并重开终端。分别运行 `node -v` 和 `npm -v`，确认两条都有版本号。 |
-| 找不到 `package.json` | 回到解压后的程序目录。不要在桌面的练习目录运行 `npm run up`。 |
+| 找不到 `package.json` | 回到解压后的程序目录。不要在练习目录运行 `npm run up`。 |
 | Studio 提示端口已占用 | 在程序目录运行 `npm run up -- --port 8768`，使用新窗口打印的登录链接。 |
 | 扩展一直显示 Disconnected | 确认窗口 B 还在运行，选的是 Streamable HTTP，地址以 `/mcp` 结尾。若找不到配置文件，先点「一键写入配置文件」，再重新复制 2B。 |
 | 连上了，但没有读取工具 | 检查 Studio 选中的是哪个项目，确认服务运行中。重新导出配置，重启窗口 B 的代理，在扩展里断开再连接。 |
 | 有工具，但 Gemini 说无法读取本机文件 | 新对话里重新附上 **MCP Instructions**，检查 `read_file` 已勾选。用 DevMode 时检查是否用 `@` 选中了练习项目。 |
-| 回答还是旧时间 | 核对编辑的是桌面副本、文件名没有变成 `note.txt.txt`，并确认第二次真的执行了读取。极致只读关闭 Studio 审计，请看工具卡片。 |
+| 回答还是旧时间 | 核对编辑的是 Studio 显示的练习目录副本、文件名没有变成 `note.txt.txt`，并确认第二次真的执行了读取。极致只读关闭 Studio 审计，请看工具卡片。 |
+| Windows 提示 `reparse point` 或无法读取文件 | 目录可能位于 OneDrive 同步桌面/文档或网络盘。请点 Studio 的「试用示例项目」，或把练习目录移到普通本地路径（如 `C:\repospace-demo`）。 |
 | Gemini DevMode 提示 `Verify the URL and try again` | 核对完整项目地址、OAuth 模式和「快速接入」里的 Relay 连接状态。如果尚未跳到授权页，先不要输入密码。可先用第 3 至 5 步的扩展方式试读。 |
 
 [用两个文件复现视频中的刷新间隔问题](architecture.zh-CN.md#复现演示视频) · [Studio 更多设置](14-快速上手与本地配置中心.md) · [安全说明](../SECURITY.md)

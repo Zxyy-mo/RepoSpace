@@ -8,7 +8,7 @@ Choose which folders to share in Studio. Each project starts read-only, with no 
 
 **[First time here? Follow the illustrated beginner guide (简体中文)](docs/getting-started.zh-CN.md)**
 
-[Quick start](#quick-start) · [Gemini demo 0:58](docs/assets/gemini-devmode.mp4) · [Setup and demo 1:41](docs/assets/gemini-devmode-full.mp4) · [Architecture](#architecture)
+[Quick start](#quick-start) · [Gemini demo 0:58](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) · [Setup and demo 1:41](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode-full.mp4) · [Architecture](#architecture)
 
 ![A web AI asks where the app starts. RepoSpace checks access locally, returns allowed code and blocks .env.](docs/assets/repospace-en.svg)
 
@@ -16,9 +16,9 @@ Choose which folders to share in Studio. Each project starts read-only, with no 
 
 The button says the page refreshes every **2 seconds**. A local edit changed the timer to **3.7 seconds**. Gemini spots the mismatch in one `read_files` call. Two timestamps on the page confirm the answer.
 
-[![Gemini reads the uncommitted change and compares the 2-second label with the 3.7-second timer. Click to watch the 58-second recording.](docs/assets/gemini-devmode.gif)](docs/assets/gemini-devmode.mp4)
+[![Gemini reads the uncommitted change and compares the 2-second label with the 3.7-second timer. Click to watch the 58-second recording.](docs/assets/gemini-devmode.gif)](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4)
 
-Click the preview for the narrated video (Mandarin AI voice, English and Chinese captions), or [try it with two files](docs/architecture.md#reproduce-the-demo).
+Click the preview to download the narrated 1080p video from [Release v0.4.0](https://github.com/Zxyy-mo/RepoSpace/releases/tag/v0.4.0) (Mandarin AI voice, English and Chinese captions), or [try it with two files](docs/architecture.md#reproduce-the-demo). This recording uses **Gemini DevMode + self-hosted Worker Relay + OAuth 2.1**; without DevMode, use a local MCP client or the Chrome extension route below.
 
 ## Quick start
 
@@ -30,18 +30,18 @@ npm run up
 
 The first launch installs missing dependencies and builds the project. Open the one-time sign-in link in your terminal to access Studio, which runs locally at `http://127.0.0.1:8766` by default.
 
-1. Click **Add Project** (添加映射项目) and select the local directory you want the AI to read.
+1. Click **Try Sample Project** (试用示例项目) to create an isolated editable copy under `~/.repospace/samples/first-project-*`, or click **Add Project** (添加映射项目) to choose a local folder. (Studio only pre-registers a folder when you explicitly pass `--project-root`.)
 2. Choose a client and connection below. Start with **Strict Read-Only** (极致只读). You can try it without Docker.
-3. Start the project and follow **Quick Connect** (快速接入). Configure the client with the project's MCP URL and authentication details. Keep the Studio sign-in link private.
+3. Start the project and follow **Quick Connect** (快速接入). Click **Reveal secrets** (显示明文) before copying raw tokens or client snippets, or click **Write config file** before copying the proxy command. Keep the Studio sign-in link private.
 
 ### Connect Gemini, ChatGPT or a local MCP client
 
 | If you use | Choose in Studio |
 | --- | --- |
-| A local MCP client | Use the generic Streamable HTTP preset with loopback only (`127.0.0.1`). Give your client the project URL and token. |
-| Gemini on the web, as in the video | With DevMode enabled on your account, choose **Gemini DevMode / Connected Apps** and use a [self-hosted Worker Relay](docs/13-worker-relay.md#deploying-the-worker) with OAuth. |
-| Gemini or Google AI Studio with a local-only endpoint | Choose **Gemini Web / AI Studio** and follow the [illustrated setup guide](docs/getting-started.zh-CN.md) to install the third-party MCP-SuperAssistant extension and local proxy. |
-| ChatGPT or another client with remote MCP support | Choose **ChatGPT / generic Streamable HTTP MCP**. Use a relay, Quick Tunnel or reverse proxy. Check that your account supports remote MCP and the endpoint's authentication method. |
+| A local MCP client (Codex, Claude Code, Cursor) | **Shortest verification path.** Choose **Local MCP Client (`local-cli`)**, which defaults to loopback only (`127.0.0.1`) with no Agent Handoff needed. Reveal secrets, export `REPOSPACE_MCP_TOKEN_<port>`, and update it after restart or token rotation. |
+| Gemini on the web, as in the video | Requires DevMode enabled on your account. Choose **Gemini DevMode / Connected Apps** and use a [self-hosted Worker Relay](docs/13-worker-relay.md#deploying-the-worker) with OAuth 2.1. |
+| Gemini or Google AI Studio with a local-only endpoint | Choose **Gemini Web / AI Studio** and follow the [illustrated setup guide](docs/getting-started.zh-CN.md) to install the third-party MCP-SuperAssistant extension, write the config file first, run the local proxy, and insert **MCP Instructions** in new chats. |
+| ChatGPT or another client with remote MCP support | Choose **ChatGPT / Remote Streamable HTTP MCP**. Use a relay, Quick Tunnel or reverse proxy. Check that your account supports remote MCP and the endpoint's authentication method. |
 
 In Gemini DevMode, type `@` and choose the project. If you use the extension, connect in its sidebar. Try this question in any connected client.
 
@@ -73,7 +73,7 @@ npm run --silent bridge -- stop --project-root /path/to/project
 | **Sandbox + Local Agent Handoff** | Delegate implementation to a local agent | The agent can change files. Its own permissions and [Studio settings](docs/17-studio-agent-worker.md) determine when you see an approval prompt. |
 | **Direct Workspace Edit** | Let an authorized client edit files directly | Writes to your project **without per-edit confirmation**. Supports version checks and undo. Requires Python 3 on macOS or Linux. |
 
-The [Gemini recording](docs/assets/gemini-devmode.mp4) uses Strict Read-Only. The [Studio and Codex CLI walkthrough](docs/assets/walkthrough.mp4) shows audit logs in the second mode. Neither recording runs Docker commands.
+The [Gemini recording](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) uses Strict Read-Only. The [Studio and Codex CLI walkthrough](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/walkthrough.mp4) shows audit logs in the second mode. Neither recording runs Docker commands.
 
 <details>
 <summary>Local agents, Skills and the host MCP gateway</summary>
@@ -100,4 +100,4 @@ File reads stay inside the project directory. RepoSpace blocks sensitive paths s
 
 ## Further reading
 
-[Architecture](docs/architecture.md) · [User guide in Chinese](docs/12-中文使用指南.md) · [40-second replay](docs/assets/demo.mp4) · [Build and test](docs/15-dependency-governance.md) · [Third-party projects](SOURCES.md) · [Apache-2.0 license](LICENSE)
+[Architecture](docs/architecture.md) · [User guide in Chinese](docs/12-中文使用指南.md) · [40-second replay](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/demo.mp4) · [Release v0.4.0](https://github.com/Zxyy-mo/RepoSpace/releases/tag/v0.4.0) · [Build and test](docs/15-dependency-governance.md) · [Third-party projects](SOURCES.md) · [Apache-2.0 license](LICENSE)

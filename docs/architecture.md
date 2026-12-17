@@ -29,7 +29,7 @@ These paths depend on the selected mode. Direct editing disables agent handoff a
 
 ### Gemini on the web
 
-The [58-second recording](assets/gemini-devmode.mp4) and the [version with setup](assets/gemini-devmode-full.mp4) use a separate demo project. To reproduce the mismatch, create a directory with these two files.
+The [58-second recording](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) and the [version with setup](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode-full.mp4) use a separate demo project. To reproduce the mismatch, create a directory with these two files.
 
 **`index.html`**
 
@@ -65,10 +65,10 @@ Connect the copy in **Read-Only + Docker Sandbox** with logging enabled. Try thi
 
 The answer should point to **3.7 seconds** in the timer and **2 seconds** on the button. You can also try the prompt in Strict Read-Only if you only want to see the answer. For the separate denial test, use an empty or synthetic `.env` in the disposable copy only.
 
-The [1-minute walkthrough](assets/walkthrough.mp4) records Studio, Vim and a terminal with wait times shortened. The recording uses an earlier Studio UI build. Choose the generic Streamable HTTP preset and loopback only (`127.0.0.1`). Configure your local client with the project MCP URL and token, then enable live polling in the audit tab.
+The [1-minute walkthrough](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/walkthrough.mp4) records Studio, Vim and a terminal with wait times shortened. The recording uses an earlier Studio UI build. Choose the **Local MCP Client (`local-cli`)** preset (loopback `127.0.0.1` by default). Configure your local client with the project MCP URL and token, then enable live polling in the audit tab.
 
 The recording uses a demo script, `ask.mjs`, to run Codex CLI from a separate directory, add search hints and display tool calls and the answer. You can enter the prompt above directly in your connected client. Codex made two `grep_files` calls. A separate local client attempted the blocked `.env` read.
 
-The [40-second replay](assets/demo.mp4) shows a separate local MCP search, two file reads, Gemini 4 Neon’s answer based on those excerpts and a Studio audit screenshot. Neither demo ran Docker commands.
+The [40-second replay](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/demo.mp4) shows a separate local MCP search, two file reads, Gemini 4 Neon’s answer based on those excerpts and a Studio audit screenshot. Neither demo ran Docker commands.
 
 [Edit the README illustration](assets/repospace-en.excalidraw) · [Runtime implementation notes](03-architecture.md) · [Threat model](06-threat-model.md)

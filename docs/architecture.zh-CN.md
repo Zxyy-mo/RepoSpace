@@ -29,7 +29,7 @@ RepoSpace 为每个项目单独运行一个 MCP 服务。你在本机选择项�
 
 ### Gemini 网页实录
 
-[58 秒实录](assets/gemini-devmode.mp4)和[含接入步骤的完整版](assets/gemini-devmode-full.mp4)用的是独立演示项目。要重现同样的差异，可以新建一个目录，放入下面两个文件。
+[58 秒实录](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4)和[含接入步骤的完整版](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode-full.mp4)用的是独立演示项目。要重现同样的差异，可以新建一个目录，放入下面两个文件。
 
 **`index.html`**
 
@@ -65,10 +65,10 @@ setInterval(() => {
 
 预期答案是定时器设为 **3.7 秒**，按钮仍显示 **2 秒**。如果只想验证回答，也可使用极致只读模式。若要单独验证拦截效果，仅在演示副本中放置空的或只含虚构值的 `.env`。
 
-[1 分钟实机演示](assets/walkthrough.mp4)录制了 Studio、Vim 和终端的操作，剪短了等待时间。录屏基于早期版本 Studio 界面录制。选择「ChatGPT / 通用 Streamable HTTP MCP」和「仅本机 127.0.0.1」，将项目的 MCP 地址和令牌配置到本地客户端，然后在「安全审计」里开启「实时轮询」。
+[1 分钟实机演示](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/walkthrough.mp4)录制了 Studio、Vim 和终端的操作，剪短了等待时间。录屏基于早期版本 Studio 界面录制。选择「本地 MCP 客户端（Codex / Claude Code / Cursor 等）」（默认仅本机 `127.0.0.1`），将项目的 MCP 地址和令牌配置到本地客户端，然后在「安全审计」里开启「实时轮询」。
 
 片中的 `ask.mjs` 是录屏用的脚本，负责从另一个目录调用 Codex CLI、附上搜索提示并显示工具调用和回答。你可以直接在已连接的客户端中输入上面的问题。Codex 实际调用了两次 `grep_files`。片尾被拦截的 `.env` 读取来自单独的本地测试客户端。
 
-[40 秒原理回放](assets/demo.mp4)展示了另一次本地 MCP 搜索、两次文件读取、Gemini 4 Neon 根据返回片段给出的回答和 Studio 审计截图。两段演示都没有执行 Docker 命令。
+[40 秒原理回放](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/demo.mp4)展示了另一次本地 MCP 搜索、两次文件读取、Gemini 4 Neon 根据返回片段给出的回答和 Studio 审计截图。两段演示都没有执行 Docker 命令。
 
 [编辑首页图](assets/repospace-zh.excalidraw) · [运行时实现说明](03-architecture.md) · [威胁模型](06-threat-model.md)

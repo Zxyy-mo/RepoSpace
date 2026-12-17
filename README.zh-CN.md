@@ -8,7 +8,7 @@
 
 **[第一次用？跟着图文教程，让 Gemini 读到你刚保存的文件](docs/getting-started.zh-CN.md)** 无需写代码、安装 Docker 或部署云服务。
 
-[快速开始](#快速开始) · [Gemini 实录 0:58](docs/assets/gemini-devmode.mp4) · [接入与演示 1:41](docs/assets/gemini-devmode-full.mp4) · [架构图](#系统架构)
+[快速开始](#快速开始) · [Gemini 实录 0:58](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) · [接入与演示 1:41](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode-full.mp4) · [架构图](#系统架构)
 
 ![网页 AI 询问项目入口。RepoSpace 在本机检查权限，返回允许读取的代码，拦截 .env。](docs/assets/repospace-zh.svg)
 
@@ -16,9 +16,9 @@
 
 按钮写着每 **2 秒** 刷新，本地计时器刚改成了 **3.7 秒**。Gemini 调用一次 `read_files` 就找出了差异，页面上两次刷新的时间戳也验证了它的判断。
 
-[![Gemini 读取未提交的改动，发现按钮写着 2 秒，计时器实际为 3.7 秒。点击观看 58 秒实录。](docs/assets/gemini-devmode.gif)](docs/assets/gemini-devmode.mp4)
+[![Gemini 读取未提交的改动，发现按钮写着 2 秒，计时器实际为 3.7 秒。点击观看 58 秒实录。](docs/assets/gemini-devmode.gif)](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4)
 
-点击动图观看配音版（中文 AI 配音，中英字幕），或[用两个文件复现这个例子](docs/architecture.zh-CN.md#复现演示视频)。
+点击动图从 [v0.4.0 Release](https://github.com/Zxyy-mo/RepoSpace/releases/tag/v0.4.0) 获取 1080p 配音版视频（中文 AI 配音，中英字幕），或[用两个文件复现这个例子](docs/architecture.zh-CN.md#复现演示视频)。本片演示的是 **Gemini DevMode + 自托管 Worker Relay + OAuth 2.1** 路线；没有 DevMode 可使用下方本机 MCP 客户端或 Chrome 扩展路线。
 
 ## 快速开始
 
@@ -30,18 +30,18 @@ npm run up
 
 首次启动会自动安装缺少的依赖并构建项目。打开终端里的一次性登录链接，进入本机 Studio（默认 `http://127.0.0.1:8766`）。
 
-1. 点击 **添加映射项目**，选择你想让 AI 读取的本地目录。
+1. 首次进入 Studio 为空态（仅显式传 `--project-root` 时才会预登记目录）。可直接点 **试用示例项目**（会自动复制 `note.txt` 到 `~/.repospace/samples/first-project-*` 独立副本并预填向导），或点 **添加映射项目** 选择你自己的本地目录。
 2. 按下表选择客户端和接入方式。首次使用建议保留 **极致只读**，无需 Docker。
-3. 启动项目，按 **快速接入** 页的提示配置客户端。只把项目的 MCP 地址和对应的认证信息交给客户端，Studio 登录链接仅供本机使用。
+3. 启动项目，按 **快速接入** 页的提示配置客户端。复制裸令牌或客户端配置前需先点 **显示明文**；使用扩展时需先点 **一键写入配置文件** 再复制 `2B` 代理命令。Studio 登录链接仅供本机使用。
 
 ### 连接 Gemini、ChatGPT 或本地 MCP 客户端
 
 | 你想怎么用 | 在 Studio 里怎么选 |
 | --- | --- |
-| 用本地 MCP 客户端读代码 | 选通用 Streamable HTTP 预设和「仅本机 127.0.0.1」，在客户端配置项目地址和令牌。 |
-| 像视频一样使用 Gemini 网页版 | 账号需开通 DevMode。选「Gemini 官方 DevMode / Connected Apps」，使用[自托管 Worker Relay](docs/13-worker-relay.md#deploying-the-worker) 和 OAuth。 |
-| 用 Gemini 网页版或 Google AI Studio，项目仅在本机监听 | 选「Gemini Web / AI Studio」，按[图文教程](docs/getting-started.zh-CN.md)安装第三方 MCP-SuperAssistant 扩展和本地代理。 |
-| 用 ChatGPT 或其他支持远程 MCP 的客户端 | 选「ChatGPT / 通用 Streamable HTTP MCP」，配置 Relay、Quick Tunnel 或自建反向代理。请先确认账号支持远程 MCP 和对应的认证方式。 |
+| 用本地 MCP 客户端读代码（Codex / Claude Code / Cursor） | **最短验证路径。** 选「本地 MCP 客户端（Codex / Claude Code / Cursor 等）」，默认仅本机 `127.0.0.1` 且无需开启 Agent Handoff。点击「显示明文」后按指引把裸令牌写入 `REPOSPACE_MCP_TOKEN_<端口>` 环境变量；重启或轮换密钥后需更新。 |
+| 像视频一样使用 Gemini 网页版 | 账号需开通 DevMode。选「Gemini 官方 DevMode / Connected Apps」，使用[自托管 Worker Relay](docs/13-worker-relay.md#deploying-the-worker) 和 OAuth 2.1。 |
+| 用 Gemini 网页版或 Google AI Studio，项目仅在本机监听 | 选「Gemini Web / AI Studio」，按[图文教程](docs/getting-started.zh-CN.md)核对权限后安装第三方 MCP-SuperAssistant 扩展，先一键写入配置再启动本地代理，并在新对话插入 `MCP Instructions`、手动点 `Run` 确认调用。 |
+| 用 ChatGPT 或其他支持远程 MCP 的客户端 | 选「ChatGPT / 远端 Streamable HTTP MCP」，配置 Relay、Quick Tunnel 或自建反向代理。请先确认账号支持远程 MCP 和对应的认证方式。 |
 
 使用 Gemini DevMode 时，输入 `@` 选中项目。使用扩展时，在扩展侧栏连接项目。连接成功后，可以在客户端里试试这个问题。
 
@@ -73,7 +73,7 @@ npm run --silent bridge -- stop --project-root /path/to/project
 | **只读沙箱 + 本地 Agent Handoff** | 把实现任务交给本机 Agent | 本地 Agent 可以修改文件。是否弹出审批取决于 [Studio 设置](docs/17-studio-agent-worker.md)和 Agent 自身的权限规则。 |
 | **工作区直改** | 让已授权的客户端直接编辑项目 | 改动直接写入本机，**无需逐次确认**。支持版本校验和撤销，需 macOS 或 Linux 及 Python 3。 |
 
-[Gemini 实录](docs/assets/gemini-devmode.mp4)用的是极致只读。[Studio 与 Codex CLI 实录](docs/assets/walkthrough.mp4)演示了第二种模式下的审计记录。两段实录都没有执行 Docker 命令。
+[Gemini 实录](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4)用的是极致只读。[Studio 与 Codex CLI 实录](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/walkthrough.mp4)演示了第二种模式下的审计记录。两段实录都没有执行 Docker 命令。
 
 <details>
 <summary>本地 Agent、Skills 与本机 MCP 网关</summary>
@@ -100,4 +100,4 @@ RepoSpace 无需预先上传整个仓库。**云端 AI 服务商能看到返回�
 
 ## 继续阅读
 
-[系统架构](docs/architecture.zh-CN.md) · [中文使用指南](docs/12-中文使用指南.md) · [40 秒原理回放](docs/assets/demo.mp4) · [构建与测试](docs/15-dependency-governance.md) · [第三方项目](SOURCES.md) · [Apache-2.0 许可证](LICENSE)
+[系统架构](docs/architecture.zh-CN.md) · [中文使用指南](docs/12-中文使用指南.md) · [40 秒原理回放](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/demo.mp4) · [v0.4.0 原片下载](https://github.com/Zxyy-mo/RepoSpace/releases/tag/v0.4.0) · [构建与测试](docs/15-dependency-governance.md) · [第三方项目](SOURCES.md) · [Apache-2.0 许可证](LICENSE)
