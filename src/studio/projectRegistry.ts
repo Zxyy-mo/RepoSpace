@@ -7,6 +7,7 @@ import { z } from "zod";
 import { AgentPathsSchema, SafetyModeSchema, type AgentPaths } from "../config/config.js";
 import {
   DEFAULT_MCP_PORT,
+  REPO_ROOT,
   type ClientPreset,
   type RelayAuthMode,
   type SafetyMode,
@@ -168,10 +169,31 @@ export class StudioProjectRegistry {
     await writePrivateFileAtomic(realDir, this.registryFileName, `${payload}\n`);
   }
 
-  async listOrSeed(defaultProjectRoot: string, studioPort: number): Promise<StudioProjectRecord[]> {
+  async createSampleCopy(): Promise<string> {
+    const samples = path.join(await this.ensureRegistryDir(), "samples");
+    await fs.mkdir(samples, { recursive: true, mode: 0o700 });
+    if (!(await fs.lstat(samples)).isDirectory()) {
+      throw new Error("示例目录必须是本地文件夹，不能使用符号链接。");
+    }
+    // Copy only the shipped fixture, never local changes such as .env or runtime state.
+    const source = path.join(REPO_ROOT, "examples", "first-project", "note.txt");
+    if (!(await fs.lstat(source)).isFile() || await fs.realpath(source) !== path.join(await fs.realpath(REPO_ROOT), "examples", "first-project", "note.txt")) {
+      throw new Error("示例文件无效，请检查 RepoSpace 安装目录。");
+    }
+    const copy = await fs.mkdtemp(path.join(samples, "first-project-"));
+    try {
+      await fs.copyFile(source, path.join(copy, "note.txt"));
+      return copy;
+    } catch (error) {
+      await fs.rm(copy, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  async listOrSeed(defaultProjectRoot: string | undefined, studioPort: number): Promise<StudioProjectRecord[]> {
     return this.runExclusive(async () => {
       const { initialized, projects } = await this.readFileStateUnlocked();
-      if (initialized) return projects;
+      if (initialized || !defaultProjectRoot) return projects;
 
       const resolved = path.resolve(defaultProjectRoot);
       const stat = await fs.stat(resolved).catch(() => undefined);

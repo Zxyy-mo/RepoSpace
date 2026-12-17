@@ -21,6 +21,7 @@ import {
   stopBridge,
   writePrivateFileAtomic
 } from "../src/control/bridgeController.js";
+import { canExportToExtension } from "../src/control/exportPolicy.js";
 import { shellQuotePath } from "../src/control/clientSnippets.js";
 import { StudioProjectRegistry } from "../src/studio/projectRegistry.js";
 import {
@@ -860,6 +861,15 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(exported.proxyCommand).not.toContain(`"${exported.filePath}"`);
   });
 
+  it("requires strict read-only in both the saved and running configuration for multi-export", () => {
+    const strict = { running: true, safetyMode: "read-only-strict", configSummary: { authMode: "static-bearer" } };
+    expect(canExportToExtension("read-only-strict", strict)).toBe(true);
+    for (const mode of ["workspace-direct-edit", "sandbox-plus-handoff", "read-only-sandbox"]) {
+      expect(canExportToExtension(mode, strict)).toBe(false);
+      expect(canExportToExtension("read-only-strict", { ...strict, safetyMode: mode })).toBe(false);
+    }
+  });
+
   it("manages multiple concurrent projects, multi-export, and returns rich audit details", async () => {
     const projectA = await makeTempDir("studio-multi-a-");
     const projectB = await makeTempDir("studio-multi-b-");
@@ -931,11 +941,27 @@ describe("Local Setup Studio server & security boundaries", () => {
     });
     expect(dupB.status).toBeGreaterThanOrEqual(400);
 
-    // 3. Multi-project export merges both running servers into one 0600 file
+    // Explicit choices only. A is a running sandbox and must be excluded.
+    const multiUrl = `${studio.url}/api/snippets/export-multi`;
+    const idA = list1Json.projects[0].id;
+    for (const projectIds of [undefined, [], [idA]]) {
+      const rejected = await fetch(multiUrl, { method: "POST", headers, body: JSON.stringify({ projectIds }) });
+      expect(rejected.status).toBe(400);
+    }
+    const projectC = await makeTempDir("studio-multi-c-");
+    activeBridgeRoots.push(projectC);
+    const addC = await fetch(`${studio.url}/api/projects`, {
+      method: "POST", headers,
+      body: JSON.stringify({ projectRoot: projectC, port: await allocateFreePort(), autoStart: true })
+    });
+    expect(addC.status).toBe(201);
+    const { project: { id: idC } } = await addC.json() as { project: { id: string } };
+
+    // 3. Multi-project export merges only B and C into one 0600 file
     const multiExport = await fetch(`${studio.url}/api/snippets/export-multi`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ includeSecrets: false })
+      body: JSON.stringify({ projectIds: [idA, addBJson.project.id, idC], includeSecrets: false })
     });
     expect(multiExport.status).toBe(200);
     const multiJson = (await multiExport.json()) as {
@@ -944,6 +970,7 @@ describe("Local Setup Studio server & security boundaries", () => {
       serverNames: string[];
       configPreview: string;
     };
+    expect(multiJson).toMatchObject({ exportedProjectIds: [addBJson.project.id, idC] });
     expect(multiJson.serverCount).toBe(2);
     expect(multiJson.serverNames).toContain("beta-app");
     expect(multiJson.configPreview).toContain("••••••");

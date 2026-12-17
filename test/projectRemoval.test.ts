@@ -20,6 +20,37 @@ afterEach(async () => {
 });
 
 describe("Studio project removal", () => {
+  it("starts empty and prepares independent samples only on explicit request", async () => {
+    const root = await privateFixture("studio-empty-");
+    tempDirs.push(root);
+    const registryPath = path.join(root, "studio-projects.json");
+    studio = await startStudioServer({ port: 0, registryPath });
+    const headers = { Authorization: `Bearer ${studio.bootstrapToken}`, "X-Studio-Request": "1" };
+    const list = async () => (await fetch(`${studio!.url}/api/projects`, { headers })).json();
+    expect(await list()).toMatchObject({ projects: [] });
+    await expect(fs.stat(registryPath)).rejects.toMatchObject({ code: "ENOENT" });
+    const create = async () => {
+      const response = await fetch(`${studio!.url}/api/projects/sample`, { method: "POST", headers });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { projectRoot: string }).projectRoot;
+    };
+    const first = await create();
+    expect(path.dirname(first)).toBe(path.join(await fs.realpath(root), "samples"));
+    await fs.writeFile(path.join(first, "note.txt"), "changed");
+    const second = await create();
+    expect(first).not.toBe(second);
+    expect(await fs.readFile(path.join(second, "note.txt"), "utf8")).toContain("海棠书店");
+    expect(await list()).toMatchObject({ projects: [] });
+  });
+
+  it("rejects a symlinked samples directory", async () => {
+    const root = await privateFixture("studio-samples-");
+    tempDirs.push(root);
+    await fs.symlink(root, path.join(root, "samples"), "junction");
+    const registry = new StudioProjectRegistry(path.join(root, "studio-projects.json"));
+    await expect(registry.createSampleCopy()).rejects.toThrow("符号链接");
+  });
+
   it("does not re-seed the default project after the user removes the last project", async () => {
     const root = await privateFixture("project-removal-");
     tempDirs.push(root);

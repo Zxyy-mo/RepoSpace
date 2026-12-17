@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import path from "node:path";
 import { DEFAULT_STUDIO_PORT, STUDIO_LOGIN_TICKET_TTL_MS, startStudioServer } from "../studio/studioServer.js";
 
 async function main(): Promise<void> {
@@ -9,7 +8,10 @@ async function main(): Promise<void> {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`Invalid --port value: ${String(portRaw)}`);
   }
-  const projectRoot = path.resolve(parseFlagValue(args, "project-root") ?? process.cwd());
+  const projectRoot = parseFlagValue(args, "project-root");
+  if ((args.includes("--project-root") || projectRoot !== undefined) && (!projectRoot?.trim() || projectRoot.startsWith("--"))) {
+    throw new Error("--project-root requires a directory.");
+  }
   const noOpen = args.includes("--no-open");
 
   const running = await startStudioServer({
@@ -26,7 +28,7 @@ async function main(): Promise<void> {
       `Direct URL              : ${running.url}`,
       `Access Token            : ${running.bootstrapToken}`,
       `Auto sign-in link works once and expires after ${STUDIO_LOGIN_TICKET_TTL_MS / 60_000} minutes.`,
-      `Default Project Root    : ${projectRoot}`,
+      ...(projectRoot ? [`Default Project Root    : ${projectRoot}`] : []),
       "Security                : Bound strictly to 127.0.0.1 (never tunneled)",
       "Press Ctrl+C to stop the Studio UI server.",
       ""

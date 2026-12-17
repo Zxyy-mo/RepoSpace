@@ -58,6 +58,7 @@ import {
   defaultStudioRegistryPath,
   type StudioProjectRecord
 } from "./projectRegistry.js";
+import { canExportToExtension } from "../control/exportPolicy.js";
 import { secretEquals } from "../utils/secretEquals.js";
 import { TaskNotifications } from "./taskNotifications.js";
 import { readJsonRequestBody, RequestBodyError } from "../server/requestBody.js";
@@ -192,7 +193,7 @@ const UpdateProjectSchema = z.object({
 });
 
 const MultiExportSchema = z.object({
-  projectIds: z.array(z.string().min(1)).max(50).optional(),
+  projectIds: z.array(z.string().trim().min(1)).min(1, "请至少勾选一个极致只读项目。").max(50),
   includeSecrets: z.boolean().optional(),
   previewOnly: z.boolean().optional()
 });
@@ -228,7 +229,7 @@ const CONTENT_TYPES: Record<string, string> = {
 
 export async function startStudioServer(options: StudioServerOptions = {}): Promise<RunningStudioServer> {
   const requestedPort = options.port ?? DEFAULT_STUDIO_PORT;
-  const defaultProjectRoot = path.resolve(options.defaultProjectRoot ?? process.cwd());
+  const defaultProjectRoot = options.defaultProjectRoot?.trim() ? path.resolve(options.defaultProjectRoot) : undefined;
   const staticDir = path.resolve(options.staticDir ?? path.join(REPO_ROOT, "studio", "dist"));
   const bootstrapToken = options.bootstrapToken ?? randomBytes(32).toString("base64url");
   const loginTicket = randomBytes(32).toString("base64url");
@@ -420,7 +421,7 @@ async function handleApiRequest(context: {
   pathname: string;
   parsedUrl: URL;
   boundPort: number;
-  defaultProjectRoot: string;
+  defaultProjectRoot?: string;
   bootstrapToken: string;
   runtimeEntry?: string;
   trustedRelayBaseUrls?: string[];
@@ -553,6 +554,7 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/bridge/status" && method === "GET") {
     const projectRoot = parsedUrl.searchParams.get("projectRoot") || defaultProjectRoot;
+    if (!projectRoot?.trim()) throw new StudioHttpError(400, "请先选择项目目录。");
     const includeSecrets = parsedUrl.searchParams.get("includeSecrets") === "1";
     const fullStatus = await getBridgeStatus({ projectRoot, includeSecret: true });
     const snippets = generateClientSnippets(fullStatus, {
@@ -768,6 +770,7 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/audit/tail" && method === "GET") {
     const projectRoot = parsedUrl.searchParams.get("projectRoot") || defaultProjectRoot;
+    if (!projectRoot?.trim()) throw new StudioHttpError(400, "请先选择项目目录。");
     const rawLimit = Number(parsedUrl.searchParams.get("limit") ?? "150");
     const limit = Number.isFinite(rawLimit) ? rawLimit : 150;
     const entries = await readRecentAuditEntries(projectRoot, limit);
@@ -806,6 +809,11 @@ async function handleApiRequest(context: {
       suggestedNextPort,
       nativeFolderPickerSupported: isNativeFolderPickerSupported()
     });
+    return;
+  }
+
+  if (pathname === "/api/projects/sample" && method === "POST") {
+    sendJson(res, 201, { projectRoot: await registry.createSampleCopy() });
     return;
   }
 
@@ -1073,14 +1081,15 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/snippets/export-multi" && method === "POST") {
     const body = await readApiBody(req, MultiExportSchema);
-    const allProjects = await registry.listOrSeed(defaultProjectRoot, boundPort);
-    const filterSet = body.projectIds && body.projectIds.length > 0 ? new Set(body.projectIds) : undefined;
+    const allProjects = await registry.list();
+    const filterSet = new Set(body.projectIds);
     const entries: MultiProjectSnippetEntry[] = [];
+    const exportedProjectIds: string[] = [];
     for (const proj of allProjects) {
-      if (filterSet && !filterSet.has(proj.id)) continue;
+      if (!filterSet.has(proj.id)) continue;
       const status = await getBridgeStatus({ projectRoot: proj.projectRoot, includeSecret: true });
-      if (!status.running || !status.token) continue;
-      if (status.configSummary?.authMode === "relay-jwt" || status.relayAuthMode === "oauth") continue;
+      if (!canExportToExtension(proj.safetyMode, status) || !status.token) continue;
+      exportedProjectIds.push(proj.id);
       entries.push({
         name: proj.name,
         endpointUrl: status.localMcpUrl ?? `http://127.0.0.1:${proj.port}/mcp`,
@@ -1090,7 +1099,7 @@ async function handleApiRequest(context: {
     if (entries.length === 0) {
       throw new StudioHttpError(
         400,
-        "当前没有可导出的静态 Bearer 运行中项目（OAuth 2.1 Relay 项目不适用 SuperAssistant 联合配置）。"
+        "联合导出仅支持运行中的极致只读项目，且须使用静态 Bearer Token。"
       );
     }
     const { configJson, serverNames } = generateMultiProjectSuperAssistantConfig(entries, { maskSecret: false });
@@ -1106,6 +1115,7 @@ async function handleApiRequest(context: {
       filePath,
       proxyCommand,
       serverNames,
+      exportedProjectIds,
       serverCount: serverNames.length,
       configPreview: previewJson
     });

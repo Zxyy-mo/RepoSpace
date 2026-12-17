@@ -98,6 +98,7 @@ describe("one-click Studio launcher (scripts/start_studio.mjs)", () => {
     vi.spyOn(process, "cwd").mockReturnValue(cwd);
     const relative = "../my project";
     const expected = path.join(REPO_ROOT, "my project");
+    expect(() => parseStartupArgs(["--project-root="])).toThrow("requires a directory");
     expect(parseStartupArgs(["--project-root", relative]).forwardedArgs).toEqual(["--project-root", expected]);
     expect(parseStartupArgs(["--project-root=" + relative]).forwardedArgs).toEqual(["--project-root=" + expected]);
   });

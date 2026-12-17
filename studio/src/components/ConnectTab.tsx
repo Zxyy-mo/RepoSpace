@@ -729,6 +729,12 @@ export function ConnectTab({
           <>
             <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-foreground marker:text-muted-foreground">
               <li>
+                前往{" "}
+                <a className="underline" href="https://chromewebstore.google.com/detail/mcp-superassistant/kngiafgkdnlkgmefdafaibkibegkcaef" target="_blank" rel="noopener noreferrer">
+                  Chrome 应用商店的 MCP-SuperAssistant 页面
+                </a>，核对第三方扩展申请的权限，确认后再安装。
+              </li>
+              <li>
                 打开 <code className="font-mono">gemini.google.com</code>，在 Chrome 扩展 <strong>MCP-SuperAssistant</strong> 选{" "}
                 <strong>Streamable HTTP</strong>，地址填 <code className="font-mono font-semibold">http://localhost:3006/mcp</code>。
               </li>
@@ -737,26 +743,13 @@ export function ConnectTab({
                 <code className="font-mono font-semibold">repospace</code> 工具（更省上下文且更安全）。
               </li>
               <li>
-                如需全自动执行（不用每次手动点 <code className="font-mono">Run</code>），点击 Gemini 输入框左下角{" "}
-                <strong>MCP 按钮</strong>开启 <strong>Auto Execute / Auto Insert / Auto Submit</strong>（注意：扩展里工具名会带{" "}
-                <code className="font-mono">repospace.</code> 前缀）。
+                在 Gemini 新开对话，先点击输入框旁的 <strong>MCP</strong> 按钮插入 <strong>MCP Instructions</strong>，再发送问题。
+              </li>
+              <li>
+                出现工具卡片时，核对工具名和文件路径，再手动点击 <strong>Run</strong>。
+                如果结果停在卡片里，点击 <strong>Insert</strong> 回填，确认后发送。
               </li>
             </ol>
-
-            <div className="rounded-md border border-border bg-secondary/50 p-3">
-              <div className="mb-2 text-[11px] font-medium text-muted-foreground">建议仅允许以下只读工具自动执行：</div>
-              <ul className="flex flex-wrap gap-1.5">
-                {snippets.superAssistantReadOnlyAllowlist.map((toolName) => (
-                  <li
-                    key={toolName}
-                    className="inline-flex items-center gap-1 rounded-[5px] border border-border bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground [overflow-wrap:anywhere]"
-                  >
-                    <Check className="size-3 shrink-0 text-status-success" aria-hidden="true" />
-                    repospace.{toolName}
-                  </li>
-                ))}
-              </ul>
-            </div>
           </>
         )}
 

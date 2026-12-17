@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   StudioApiError,
+  createSampleProjectApi,
   exportSuperAssistantConfig,
   fetchAuditTail,
   inspectProject,
@@ -116,6 +117,9 @@ export function StudioDashboard({
   const [projectsLoadError, setProjectsLoadError] = React.useState<string | null>(null);
 
   const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("connect");
+  const [sampleRoot, setSampleRoot] = React.useState("");
+  const [creatingSample, setCreatingSample] = React.useState(false);
+  const [sampleError, setSampleError] = React.useState("");
   const [addWizardOpen, setAddWizardOpen] = React.useState(false);
   const [multiExportOpen, setMultiExportOpen] = React.useState(false);
   const [projectToRemove, setProjectToRemove] = React.useState<StudioProject | null>(null);
@@ -725,6 +729,20 @@ export function StudioDashboard({
     }
   }
 
+  async function trySample() {
+    setCreatingSample(true);
+    setSampleError("");
+    try {
+      const sample = await createSampleProjectApi();
+      setSampleRoot(sample.projectRoot);
+      setAddWizardOpen(true);
+    } catch (error) {
+      setSampleError(error instanceof Error ? error.message : "创建示例副本失败，请重试。");
+    } finally {
+      setCreatingSample(false);
+    }
+  }
+
   function handleRemoveProject(project: StudioProject) {
     setProjectToRemove(project);
   }
@@ -789,7 +807,7 @@ export function StudioDashboard({
           setSelectedProjectId(id);
           if (approvalNotifications.pendingCounts?.[id]) setActiveTab("approvals");
         }}
-        onOpenAddWizard={() => setAddWizardOpen(true)}
+        onOpenAddWizard={() => { if (!creatingSample) setAddWizardOpen(true); }}
         onOpenMultiExport={() => setMultiExportOpen(true)}
         onRemoveProject={(project) => void handleRemoveProject(project)}
         onToggleTheme={toggleTheme}
@@ -829,13 +847,19 @@ export function StudioDashboard({
                 <div className="space-y-1.5">
                   <h1 className="text-[15px] font-semibold tracking-tight">欢迎使用 RepoSpace Studio</h1>
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    添加你的第一个本地代码仓库，4 步即可安全桥接到 Gemini 网页或 ChatGPT，支持多项目并行与实时审计。
+                    选择一个本地目录，或创建一份独立的示例副本。向导默认使用极致只读，确认后才会添加项目。
                   </p>
                 </div>
-                <Button onClick={() => setAddWizardOpen(true)}>
-                  <FolderPlus className="size-4" aria-hidden="true" />
-                  添加第一个项目
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button disabled={creatingSample} onClick={() => setAddWizardOpen(true)}>
+                    <FolderPlus className="size-4" aria-hidden="true" />
+                    添加映射项目
+                  </Button>
+                  <Button variant="outline" disabled={creatingSample} onClick={() => void trySample()}>
+                    {creatingSample ? "正在创建副本…" : "试用示例项目"}
+                  </Button>
+                </div>
+                {sampleError && <Alert variant="destructive" role="alert">{sampleError}</Alert>}
               </div>
             )}
           </div>
@@ -1166,12 +1190,13 @@ export function StudioDashboard({
 
       {/* Modals */}
       <AddProjectWizardModal
+        initialProjectRoot={sampleRoot}
         open={addWizardOpen}
         suggestedPort={suggestedNextPort}
         nativePickerSupported={nativePickerSupported}
         platform={session.platform}
         trustedRelayBaseUrl={session.trustedRelayBaseUrl}
-        onClose={() => setAddWizardOpen(false)}
+        onClose={() => { setAddWizardOpen(false); setSampleRoot(""); }}
         onCreated={(created, autoStarted) => {
           void refreshProjects({ selectId: created.id });
           setActiveTab("connect");

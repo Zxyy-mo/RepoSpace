@@ -66,10 +66,12 @@ export function parseStartupArgs(rawArgs) {
       options.envFile = value;
     } else if (arg === "--project-root") {
       const dir = args[++i];
-      if (!dir || dir.startsWith("--")) throw new Error("--project-root requires a directory.");
+      if (!dir?.trim() || dir.startsWith("--")) throw new Error("--project-root requires a directory.");
       options.forwardedArgs.push(arg, path.resolve(dir));
     } else if (arg.startsWith("--project-root=")) {
-      options.forwardedArgs.push("--project-root=" + path.resolve(arg.slice("--project-root=".length)));
+      const dir = arg.slice("--project-root=".length);
+      if (!dir.trim()) throw new Error("--project-root requires a directory.");
+      options.forwardedArgs.push("--project-root=" + path.resolve(dir));
     } else {
       options.forwardedArgs.push(arg);
     }

@@ -1,3 +1,4 @@
+import { canExportToExtension } from "../../../src/control/exportPolicy";
 import * as React from "react";
 import { Eye, EyeOff, FileOutput, Layers } from "lucide-react";
 import { exportMultiProjectConfig, type StudioProject } from "@/lib/api";
@@ -22,16 +23,11 @@ export function MultiExportModal({
   onClose: () => void;
 }) {
   const runningProjects = React.useMemo(
-    () =>
-      projects.filter(
-        (item) =>
-          item.status.running &&
-          !item.status.legacyBridge &&
-          item.status.configSummary?.authMode !== "relay-jwt" &&
-          item.status.relayAuthMode !== "oauth"
-      ),
+    () => projects.filter((item) => canExportToExtension(item.safetyMode, item.status)),
     [projects]
   );
+  // Polling recreates project objects every five seconds. Only invalidate on a real change.
+  const runningKey = JSON.stringify(runningProjects.map(({ id, status }) => [id, status.runtimePid, status.startedAt]));
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [revealSecrets, setRevealSecrets] = React.useState(false);
   const [plaintextPreview, setPlaintextPreview] = React.useState<string | null>(null);
@@ -52,12 +48,15 @@ export function MultiExportModal({
     setRevealSecrets(false);
     setResult(null);
     setError(null);
-    if (open) {
-      setSelectedIds(runningProjects.map((item) => item.id));
-    }
-  }, [open, runningProjects]);
+    setSelectedIds([]);
+  }, [open, runningKey]);
 
   function toggleProject(id: string) {
+    revealSeqRef.current += 1;
+    setRevealing(false);
+    setResult(null);
+    setPlaintextPreview(null);
+    setRevealSecrets(false);
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   }
 
@@ -85,7 +84,7 @@ export function MultiExportModal({
         filePath: res.filePath,
         proxyCommand: res.proxyCommand,
         serverNames: res.serverNames,
-        exportedProjectIds: targetIds,
+        exportedProjectIds: res.exportedProjectIds,
         maskedConfigPreview: maskJsonAuthHeadersSynchronously(res.configPreview)
       });
     } catch (err) {
@@ -173,9 +172,14 @@ export function MultiExportModal({
           </Alert>
         )}
 
+        <Alert variant="info">
+          请逐项授权。仅可选择运行中、使用静态 Bearer Token 的极致只读项目。
+          直改、Agent 交接及沙箱模式已排除，避免向第三方代理开放写入、派发或执行能力。
+        </Alert>
+
         {runningProjects.length === 0 ? (
           <Alert variant="warning">
-            目前还没有正在运行的项目。请先在工作台中启动至少 1 个（或多个）项目的 RepoSpace，再回来联合导出。
+            暂无可选项目。请先启动极致只读项目。
           </Alert>
         ) : (
           <div className="space-y-2">
@@ -198,6 +202,7 @@ export function MultiExportModal({
                         id={`multi-export-project-${project.id}`}
                         name="multiExportProject"
                         type="checkbox"
+                        disabled={exporting}
                         checked={checked}
                         onChange={() => toggleProject(project.id)}
                         className="size-3.5 rounded"

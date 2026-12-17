@@ -115,7 +115,7 @@ export type ToolResultMode = "text-and-structured" | "summary-only";
 
 export type SessionInfo = {
   authenticated: boolean;
-  defaultProjectRoot: string;
+  defaultProjectRoot?: string;
   platform?: string;
   version: string;
   studioPort: number;
@@ -370,6 +370,10 @@ export function listProjectsApi(): Promise<{
   return apiRequest("/api/projects");
 }
 
+export function createSampleProjectApi(): Promise<{ projectRoot: string }> {
+  return apiRequest("/api/projects/sample", { method: "POST" });
+}
+
 export function addProjectApi(
   payload: AddProjectPayload
 ): Promise<{ project: StudioProject; status: BridgeStatusSnapshot; snippets: ClientSnippetsBundle }> {
@@ -474,13 +478,14 @@ export function exportSuperAssistantConfig(
 }
 
 export function exportMultiProjectConfig(options: {
-  projectIds?: string[];
+  projectIds: string[];
   includeSecrets?: boolean;
   previewOnly?: boolean;
 }): Promise<{
   filePath: string;
   proxyCommand: string;
   serverNames: string[];
+  exportedProjectIds: string[];
   serverCount: number;
   configPreview: string;
 }> {

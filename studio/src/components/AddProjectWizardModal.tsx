@@ -51,6 +51,7 @@ const WIZARD_AGENTS: ReadonlyArray<{ id: AgentId; label: string }> = [
 
 export function AddProjectWizardModal({
   open,
+  initialProjectRoot = "",
   suggestedPort,
   nativePickerSupported,
   platform,
@@ -59,6 +60,7 @@ export function AddProjectWizardModal({
   onCreated
 }: {
   open: boolean;
+  initialProjectRoot?: string;
   suggestedPort: number;
   nativePickerSupported: boolean;
   platform?: string;
@@ -113,8 +115,8 @@ export function AddProjectWizardModal({
     setError(null);
     if (open) {
       setStep(0);
-      setProjectRoot("");
-      setName("");
+      setProjectRoot(initialProjectRoot);
+      setName(initialProjectRoot ? "示例项目" : "");
       setPort(String(suggestedPort));
       setClientPreset("gemini-superassistant");
       setSafetyMode("read-only-strict");
@@ -134,7 +136,7 @@ export function AddProjectWizardModal({
     } else {
       setInspection(null);
     }
-  }, [open, suggestedPort, trustedRelayBaseUrl]);
+  }, [open, initialProjectRoot, suggestedPort, trustedRelayBaseUrl]);
 
   function handleDismiss() {
     if (submitting !== null) return;
