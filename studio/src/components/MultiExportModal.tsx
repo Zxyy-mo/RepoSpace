@@ -27,7 +27,7 @@ export function MultiExportModal({
     [projects]
   );
   // Polling recreates project objects every five seconds. Only invalidate on a real change.
-  const runningKey = JSON.stringify(runningProjects.map(({ id, status }) => [id, status.runtimePid, status.startedAt]));
+  const runningKey = JSON.stringify(runningProjects.map(({ id, status }) => [id, status.runtimePid, status.credentialVersion]));
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [revealSecrets, setRevealSecrets] = React.useState(false);
   const [plaintextPreview, setPlaintextPreview] = React.useState<string | null>(null);

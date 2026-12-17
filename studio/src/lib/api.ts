@@ -128,6 +128,7 @@ export type BridgeConfigSummary = {
   port: number;
   host: string;
   authMode?: "static-bearer" | "relay-jwt";
+  auditEnabled: boolean;
   sessionMode: SessionMode;
   toolProfile: ToolProfile;
   toolResultMode: ToolResultMode;
@@ -152,6 +153,7 @@ export type BridgeStatusSnapshot = {
   running: boolean;
   legacyBridge?: true;
   runtimePid?: number;
+  credentialVersion?: string;
   tunnelRunning?: boolean;
   tunnelPid?: number;
   tunnelMode?: string;
@@ -201,8 +203,6 @@ export type ClientSnippetsBundle = {
   authMode?: "static-bearer" | "relay-jwt";
   superAssistantStdioConfig: string;
   superAssistantHttpConfig: string;
-  superAssistantProxyCommand: string;
-  superAssistantReadOnlyAllowlist: string[];
   antigravityMcpConfig: string;
   geminiCliSettingsConfig: string;
   remoteHttpEndpoint: string;
@@ -467,13 +467,23 @@ export function fetchAuditTail(
   return apiRequest(`/api/audit/tail?${params.toString()}`);
 }
 
+export type ExportTarget = "superassistant-stdio" | "superassistant-http";
+export type ExportReceipt = {
+  filePath: string;
+  proxyCommand: string;
+  target: ExportTarget;
+  runtimePid: number;
+  credentialVersion: string;
+};
+
 export function exportSuperAssistantConfig(
   projectRoot: string,
-  target: "superassistant-stdio" | "superassistant-http"
-): Promise<{ filePath: string; proxyCommand: string }> {
+  target: ExportTarget,
+  credentialVersion: string
+): Promise<ExportReceipt> {
   return apiRequest("/api/snippets/export", {
     method: "POST",
-    body: JSON.stringify({ projectRoot, target })
+    body: JSON.stringify({ projectRoot, target, credentialVersion })
   });
 }
 

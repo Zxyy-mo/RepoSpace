@@ -29,6 +29,7 @@ import {
   startStudioServer,
   type RunningStudioServer
 } from "../src/studio/studioServer.js";
+import { auditHint, currentExport } from "../studio/src/lib/connection.js";
 import { presetFormPatch } from "../studio/src/lib/presets.js";
 import { privateFixture } from "./helpers.js";
 
@@ -320,6 +321,8 @@ describe("Local Setup Studio server & security boundaries", () => {
       snippets: { superAssistantStdioConfig: string; superAssistantHttpConfig: string };
     };
     expect(started.status.running).toBe(true);
+    expect(started.status).toMatchObject({ configSummary: { auditEnabled: false } });
+    expect(started.snippets).not.toHaveProperty("superAssistantProxyCommand");
     expect(started.status.token).toBeTruthy();
     expect(started.status.toolNames).toHaveLength(6);
     expect(started.snippets.superAssistantStdioConfig).toContain("--transport=stdio");
@@ -485,6 +488,50 @@ describe("Local Setup Studio server & security boundaries", () => {
       await Promise.all([runtimeExit, unrelatedExit]);
     }
   }, 25_000);
+
+  it("unlocks the proxy only for the exported project, transport, instance and credential", async () => {
+    const projectRoot = await makeTempDir("studio-export-version-");
+    studio = await startStudioServer({ port: 0 });
+    const headers = { Authorization: `Bearer ${studio.bootstrapToken}`, "X-Studio-Request": "1", "Content-Type": "application/json" };
+    const target = "superassistant-http";
+    const exportHttp = (credentialVersion?: string) => fetch(`${studio!.url}/api/snippets/export`, {
+      method: "POST", headers, body: JSON.stringify({ projectRoot, target, credentialVersion })
+    });
+    expect((await exportHttp()).status).toBe(400);
+    activeBridgeRoots.push(projectRoot);
+    const started = await startBridge({ projectRoot, port: await allocateFreePort(), safetyMode: "read-only-strict" });
+    const status = await getBridgeStatus({ projectRoot });
+    expect(status.token).toBeUndefined();
+    expect(status.credentialVersion).toBeTruthy();
+    expect(currentExport(null, "a", target, status)).toBeNull();
+    const response = await exportHttp(status.credentialVersion);
+    expect(response.status).toBe(200);
+    const receipt = { ...await response.json(), projectId: "a" };
+    expect(receipt.proxyCommand).toContain(receipt.filePath);
+    expect(JSON.parse(await fs.readFile(receipt.filePath, "utf8")).mcpServers.repospace.headers.Authorization)
+      .toBe(`Bearer ${started.token}`);
+    expect(currentExport(receipt, "a", target, status)).toEqual(receipt);
+    expect(currentExport(receipt, "b", target, status)).toBeNull();
+    expect(currentExport(receipt, "a", "superassistant-stdio", status)).toBeNull();
+    expect(currentExport(receipt, "a", target, { ...status, runtimePid: -1 })).toBeNull();
+    expect(currentExport(receipt, "a", target, { ...status, credentialVersion: "changed" })).toBeNull();
+    expect(currentExport(receipt, "a", target, { ...status, running: false })).toBeNull();
+
+    await rotateBridge({ projectRoot });
+    const rotated = await getBridgeStatus({ projectRoot });
+    expect(rotated.credentialVersion).not.toBe(status.credentialVersion);
+    expect(currentExport(receipt, "a", target, rotated)).toBeNull();
+    expect((await exportHttp(status.credentialVersion)).status).toBe(409);
+    expect((await exportHttp(rotated.credentialVersion)).status).toBe(200);
+    await stopBridge({ projectRoot });
+    expect((await exportHttp()).status).toBe(400);
+  }, 20_000);
+
+  it("recommends the audit tab only when runtime audit is enabled", () => {
+    expect(auditHint("read-only-strict", false)).toContain("客户端工具卡片");
+    expect(auditHint("read-only-sandbox", false)).not.toContain("安全审计");
+    expect(auditHint("read-only-sandbox", true)).toContain("安全审计");
+  });
 
   it("preserves allowlist policy during credential rotation", async () => {
     const projectDir = await makeTempDir("studio-rotate-policy-");
@@ -691,6 +738,8 @@ describe("Local Setup Studio server & security boundaries", () => {
 
     // Case 2: symlinked destination file
     const projectWithSymlinkFile = await makeTempDir("studio-symlink-file-");
+    activeBridgeRoots.push(projectWithSymlinkFile);
+    await startBridge({ projectRoot: projectWithSymlinkFile, port: await allocateFreePort() });
     const exportStateDir = resolveStatePaths({ projectRoot: projectWithSymlinkFile }).stateDir;
     await fs.mkdir(exportStateDir, { recursive: true });
     await fs.symlink(outsideTarget, path.join(exportStateDir, "mcp-superassistant.config.json"));
@@ -709,6 +758,8 @@ describe("Local Setup Studio server & security boundaries", () => {
     // Case 3: pre-existing 0644 file replaced atomically with 0600 permissions
     if (process.platform !== "win32") {
       const projectPerm = await makeTempDir("studio-perm-tighten-");
+      activeBridgeRoots.push(projectPerm);
+      await startBridge({ projectRoot: projectPerm, port: await allocateFreePort() });
       const exportPath = path.join(resolveStatePaths({ projectRoot: projectPerm }).stateDir, "mcp-superassistant.config.json");
       await fs.mkdir(path.dirname(exportPath), { recursive: true });
       await fs.writeFile(exportPath, "old", { mode: 0o644 });
@@ -844,6 +895,7 @@ describe("Local Setup Studio server & security boundaries", () => {
     const trickyDir = path.join(parentDir, "repo-$SAFE'quote");
     await fs.mkdir(trickyDir, { recursive: true });
     studio = await startStudioServer({ port: 0, defaultProjectRoot: trickyDir });
+    await startBridge({ projectRoot: trickyDir, port: await allocateFreePort() });
 
     const exportResp = await fetch(`${studio.url}/api/snippets/export`, {
       method: "POST",
@@ -853,7 +905,7 @@ describe("Local Setup Studio server & security boundaries", () => {
         "X-Studio-Request": "1"
       },
       body: JSON.stringify({ projectRoot: trickyDir, target: "superassistant-http" })
-    });
+    }).finally(() => stopBridge({ projectRoot: trickyDir }));
     expect(exportResp.status).toBe(200);
     const exported = (await exportResp.json()) as { filePath: string; proxyCommand: string };
     expect(exported.filePath).toContain(stateRoot);

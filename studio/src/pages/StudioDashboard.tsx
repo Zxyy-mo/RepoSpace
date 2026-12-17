@@ -32,6 +32,7 @@ import {
   type ClientPreset,
   type ClientSnippetsBundle,
   type EnvironmentInspection,
+  type ExportTarget,
   type SessionInfo,
   type StudioProject
 } from "@/lib/api";
@@ -44,6 +45,7 @@ import {
   presetShortLabel,
   safetyShortLabel
 } from "@/lib/presets";
+import { auditHint, currentExport, type ProjectExport } from "@/lib/connection";
 import { useColorScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useApprovalAlerts, useHandoff } from "@/lib/handoff";
@@ -131,7 +133,10 @@ export function StudioDashboard({
   const [loadedProjectId, setLoadedProjectId] = React.useState<string | null>(null);
   const [auditEntries, setAuditEntries] = React.useState<AuditLogEntry[]>([]);
   const [auditStats, setAuditStats] = React.useState<AuditStats | undefined>(undefined);
-  const [exportedInfo, setExportedInfo] = React.useState<{ filePath: string; proxyCommand: string } | null>(null);
+  const [exportedInfo, setExportedInfo] = React.useState<ProjectExport | null>(null);
+  const [transport, setTransport] = React.useState<"http" | "stdio">("http");
+  const exportRequest = React.useRef(0);
+  const target: ExportTarget = transport === "http" ? "superassistant-http" : "superassistant-stdio";
   const [revealSecrets, setRevealSecrets] = React.useState(false);
   const [liveAuditPolling, setLiveAuditPolling] = React.useState(false);
   const [acknowledgedDeniedCount, setAcknowledgedDeniedCount] = React.useState<number | null>(null);
@@ -166,7 +171,8 @@ export function StudioDashboard({
   const isProjectReady = Boolean(
     selectedProject && loadedProjectId === selectedProject.id && formValues !== null
   );
-  const auditDisabled = (status?.safetyMode ?? selectedProject?.safetyMode) === "read-only-strict";
+  const activeMode = status?.safetyMode ?? selectedProject?.safetyMode ?? "read-only-strict";
+  const auditDisabled = activeMode === "read-only-strict" || !status?.configSummary?.auditEnabled;
   const handoffConfigured = (status?.safetyMode ?? selectedProject?.safetyMode) === "sandbox-plus-handoff";
   const handoff = useHandoff(
     selectedProject?.id ?? null,
@@ -373,6 +379,7 @@ export function StudioDashboard({
     setFormValues(null);
     setFormBaseline(null);
     setExportedInfo(null);
+    setTransport("http");
     setBanner(null);
     setRevealSecrets(false);
 
@@ -439,9 +446,15 @@ export function StudioDashboard({
           fresh &&
           (Boolean(fresh.status.running) !== Boolean(current?.running) ||
             fresh.status.runtimePid !== current?.runtimePid ||
+            fresh.status.credentialVersion !== current?.credentialVersion ||
             Boolean(fresh.status.relayAttached) !== Boolean(current?.relayAttached))
         ) {
-          void loadProjectContext(fresh, revealRef.current, false);
+          const changed = fresh.status.credentialVersion !== current?.credentialVersion;
+          if (changed) {
+            setExportedInfo(null);
+            clearPlaintextCredentials();
+          }
+          void loadProjectContext(fresh, !changed && revealRef.current, false);
         }
       } catch (error) {
         if (error instanceof StudioApiError && error.status === 401) onSignedOut();
@@ -642,6 +655,7 @@ export function StudioDashboard({
     const targetProject = selectedProject;
     const visitGen = visitGenRef.current;
     setBusyAction("stop");
+    setExportedInfo(null);
     setBanner(null);
     clearPlaintextCredentials();
     try {
@@ -678,6 +692,7 @@ export function StudioDashboard({
     const targetProject = selectedProject;
     const visitGen = visitGenRef.current;
     setBusyAction("rotate");
+    setExportedInfo(null);
     setBanner(null);
     try {
       const result = await rotateBridgeApi(targetProject.projectRoot, {
@@ -709,16 +724,20 @@ export function StudioDashboard({
     }
   }
 
-  async function handleExportConfig(target: "superassistant-http" | "superassistant-stdio") {
-    if (!selectedProject || loadedProjectId !== selectedProject.id) return;
+  async function handleExportConfig() {
+    if (!selectedProject || loadedProjectId !== selectedProject.id || !status?.running || !status.credentialVersion) return;
+    const request = ++exportRequest.current;
+    setExportedInfo(null);
     const targetProject = selectedProject;
     const visitGen = visitGenRef.current;
     setBusyAction("export");
     setBanner(null);
     try {
-      const res = await exportSuperAssistantConfig(targetProject.projectRoot, target);
-      if (visitGen !== visitGenRef.current) return;
-      setExportedInfo(res);
+      const res = await exportSuperAssistantConfig(targetProject.projectRoot, target, status.credentialVersion);
+      if (visitGen !== visitGenRef.current || request !== exportRequest.current) return;
+      const receipt = currentExport({ ...res, projectId: targetProject.id }, targetProject.id, target, statusRef.current);
+      if (!receipt) throw new Error("项目状态已变化，请重新写入配置文件。");
+      setExportedInfo(receipt);
       pushNotice("success", `已写入 ${res.filePath}（权限 0600），复制下方命令在终端运行即可。`);
     } catch (error) {
       if (visitGen === visitGenRef.current) {
@@ -1116,14 +1135,21 @@ export function StudioDashboard({
                         snippets={snippets}
                         revealSecrets={revealSecrets}
                         busyAction={busyAction}
-                        exportedInfo={exportedInfo}
+                        exportedInfo={currentExport(exportedInfo, selectedProject.id, target, status)}
+                        saTransport={transport}
+                        setSaTransport={(next) => {
+                          if (next === transport) return;
+                          exportRequest.current += 1;
+                          setExportedInfo(null);
+                          setTransport(next);
+                        }}
                         relayBaseUrl={formValues.relayBaseUrl}
                         relayProxyUrl={formValues.relayProxyUrl}
                         relayConnectorId={formValues.relayConnectorId}
                         relayUrlApproved={formValues.relayUrlApproved}
                         onStart={() => void executeStart(isRunning)}
                         onToggleSecrets={() => void handleToggleSecrets()}
-                        onExportConfig={(target) => void handleExportConfig(target)}
+                        onExportConfig={() => void handleExportConfig()}
                         onGoConfig={() => focusTab("config")}
                       />
                     </div>
@@ -1164,7 +1190,7 @@ export function StudioDashboard({
                   {selected && tab.id === "audit" && (
                     auditDisabled ? (
                       <div className="p-5">
-                        <Alert variant="info">极致只读模式已关闭审计记录。</Alert>
+                        <Alert variant="info">{auditHint(activeMode, status?.configSummary?.auditEnabled)}</Alert>
                       </div>
                     ) : (
                       <AuditTab

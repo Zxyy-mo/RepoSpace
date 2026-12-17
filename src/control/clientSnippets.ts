@@ -5,8 +5,6 @@ export type ClientSnippetsBundle = {
   authMode: "static-bearer" | "relay-jwt";
   superAssistantStdioConfig: string;
   superAssistantHttpConfig: string;
-  superAssistantProxyCommand: string;
-  superAssistantReadOnlyAllowlist: string[];
   antigravityMcpConfig: string;
   geminiCliSettingsConfig: string;
   remoteHttpEndpoint: string;
@@ -15,27 +13,12 @@ export type ClientSnippetsBundle = {
   oauthProtectedResourceUrl?: string;
 };
 
-const READ_ONLY_AUTO_EXECUTE_TOOLS = [
-  "read_file",
-  "read_files",
-  "list_directory",
-  "grep_files",
-  "find_files",
-  "project_task_list",
-  "sandbox_status",
-  "sandbox_task_status",
-  "sandbox_task_tail",
-  "workspace_bootstrap",
-  "workspace_info",
-  "audit_log_tail"
-] as const;
-
 export function shellQuotePath(filePath: string, platform: NodeJS.Platform = process.platform): string {
   if (platform === "win32") return `"${filePath.replace(/"/g, '""').replace(/%/g, "%%")}"`;
   return `'${filePath.replace(/'/g, "'\\''")}'`;
 }
 
-export function superAssistantProxyCommand(configFile = "./mcp-superassistant.config.json"): string {
+export function superAssistantProxyCommand(configFile: string): string {
   return `npx -y @srbhptl39/mcp-superassistant-proxy@0.1.9 --config ${shellQuotePath(configFile)} --outputTransport streamableHttp`;
 }
 
@@ -65,8 +48,6 @@ export function generateClientSnippets(
     authMode === "relay-jwt" && status.relayBaseUrl && status.relayConnectorId
       ? `${status.relayBaseUrl.replace(/\/+$/, "")}/.well-known/oauth-protected-resource/mcp/${encodeURIComponent(status.relayConnectorId)}`
       : undefined;
-  const activeToolSet = new Set(status.toolNames ?? READ_ONLY_AUTO_EXECUTE_TOOLS);
-  const superAssistantReadOnlyAllowlist = READ_ONLY_AUTO_EXECUTE_TOOLS.filter((name) => activeToolSet.has(name));
 
   const superAssistantStdioConfig = configPath ? JSON.stringify(
     {
@@ -135,8 +116,6 @@ export function generateClientSnippets(
     authMode,
     superAssistantStdioConfig,
     superAssistantHttpConfig,
-    superAssistantProxyCommand: superAssistantProxyCommand(),
-    superAssistantReadOnlyAllowlist,
     antigravityMcpConfig,
     geminiCliSettingsConfig,
     remoteHttpEndpoint,

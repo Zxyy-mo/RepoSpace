@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
@@ -272,6 +272,7 @@ export type BridgeConfigSummary = {
   port: number;
   host: string;
   authMode: RuntimeConfig["server"]["authMode"];
+  auditEnabled: boolean;
   sessionMode: RuntimeConfig["server"]["sessionMode"];
   toolProfile: RuntimeConfig["server"]["toolProfile"];
   toolResultMode: RuntimeConfig["server"]["toolResultMode"];
@@ -296,6 +297,7 @@ export type BridgeStatusSnapshot = {
   running: boolean;
   legacyBridge?: true;
   runtimePid?: number;
+  credentialVersion?: string;
   tunnelRunning?: boolean;
   tunnelPid?: number;
   tunnelMode?: string;
@@ -1299,6 +1301,9 @@ async function stopBridgeUnlocked(
   return { stopped };
 }
 
+// Opaque per-controller identifier. Never expose a stable hash of a user-supplied token.
+const versionKey = randomBytes(32);
+
 export async function getBridgeStatus(
   options: BridgeLocation & { includeSecret?: boolean }
 ): Promise<BridgeStatusSnapshot> {
@@ -1345,6 +1350,9 @@ export async function getBridgeStatus(
   return {
     running,
     runtimePid: state.runtime?.pid,
+    credentialVersion: running ? createHmac("sha256", versionKey)
+      .update(JSON.stringify([state.projectRoot, state.runtime.pid, state.startedAt, state.token]))
+      .digest("hex") : undefined,
     tunnelRunning,
     tunnelPid: state.tunnel?.pid,
     tunnelMode: state.tunnel?.mode,
@@ -1590,6 +1598,7 @@ function summarizeConfig(config: RuntimeConfig): BridgeConfigSummary {
     port: config.server.port,
     host: config.server.host,
     authMode: config.server.authMode,
+    auditEnabled: config.audit.enabled,
     sessionMode: config.server.sessionMode,
     toolProfile: config.server.toolProfile,
     toolResultMode: config.server.toolResultMode,

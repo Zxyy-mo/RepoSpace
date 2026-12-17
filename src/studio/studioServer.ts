@@ -143,7 +143,8 @@ const RotateRequestSchema = z.object({
 
 const ExportSnippetSchema = z.object({
   projectRoot: z.string().min(1).max(4096),
-  target: z.enum(["superassistant-stdio", "superassistant-http"])
+  target: z.enum(["superassistant-stdio", "superassistant-http"]),
+  credentialVersion: z.string().min(1).max(128).optional()
 });
 
 const AddProjectSchema = z.object({
@@ -1053,6 +1054,12 @@ async function handleApiRequest(context: {
     if (fullStatus.legacyBridge) {
       throw new StudioHttpError(409, "请先停止旧版服务，再使用当前配置启动后导出。");
     }
+    if (!fullStatus.running || !fullStatus.runtimePid || !fullStatus.credentialVersion) {
+      throw new StudioHttpError(400, "项目服务未运行，请先启动服务再导出配置。");
+    }
+    if (body.credentialVersion && body.credentialVersion !== fullStatus.credentialVersion) {
+      throw new StudioHttpError(409, "服务或密钥已变更，请刷新项目状态并重新写入配置文件。");
+    }
     if (body.target === "superassistant-stdio" && !fullStatus.configPath) {
       throw new StudioHttpError(
         400,
@@ -1068,6 +1075,10 @@ async function handleApiRequest(context: {
         "当前项目处于 Cloudflare Worker Relay OAuth 2.1 模式，不支持静态 Bearer 的 SuperAssistant HTTP 配置。请直接使用 Gemini DevMode 接入，或切回 Bearer / 仅本机模式。"
       );
     }
+    if (body.target === "superassistant-http" &&
+        (fullStatus.configSummary?.authMode !== "static-bearer" || !fullStatus.token?.trim() || !fullStatus.localMcpUrl)) {
+      throw new StudioHttpError(400, "未找到有效的静态 Bearer Token 或 HTTP 端点，请重启服务后重试。");
+    }
     const snippets = generateClientSnippets(fullStatus, { projectRoot, maskSecret: false });
     const content = body.target === "superassistant-stdio"
       ? snippets.superAssistantStdioConfig
@@ -1075,7 +1086,10 @@ async function handleApiRequest(context: {
     const realStateDir = await ensureSafeStateDir(projectRoot, stateDir);
     const filePath = await writePrivateFileAtomic(realStateDir, "mcp-superassistant.config.json", `${content}\n`);
     const proxyCommand = superAssistantProxyCommand(filePath);
-    sendJson(res, 200, { filePath, proxyCommand });
+    sendJson(res, 200, {
+      filePath, proxyCommand, target: body.target,
+      runtimePid: fullStatus.runtimePid, credentialVersion: fullStatus.credentialVersion
+    });
     return;
   }
 

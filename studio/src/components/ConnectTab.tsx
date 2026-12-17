@@ -28,6 +28,7 @@ import {
 } from "@/lib/api";
 import { OAUTH_MANAGED_TOKEN_SENTINEL, READ_ONLY_TOOL_SET, UNSTARTED_TOKEN_SENTINEL, normalizeUrlOrigin, tunnelShortLabel } from "@/lib/presets";
 import { cn } from "@/lib/utils";
+import { auditHint } from "@/lib/connection";
 import { CopyButton } from "./CopyButton";
 import { Alert, Button, CodeBlock, Input, Label, SegmentedControl, StatusDot, type SegmentedOption } from "./ui";
 
@@ -61,6 +62,8 @@ export function ConnectTab({
   revealSecrets,
   busyAction,
   exportedInfo,
+  saTransport,
+  setSaTransport,
   relayBaseUrl,
   relayProxyUrl,
   relayConnectorId,
@@ -76,13 +79,15 @@ export function ConnectTab({
   revealSecrets: boolean;
   busyAction: "start" | "stop" | "rotate" | "export" | null;
   exportedInfo: { filePath: string; proxyCommand: string } | null;
+  saTransport: SuperAssistantTransport;
+  setSaTransport: (transport: SuperAssistantTransport) => void;
   relayBaseUrl: string;
   relayProxyUrl: string;
   relayConnectorId: string;
   relayUrlApproved: boolean;
   onStart: () => void;
   onToggleSecrets: () => void;
-  onExportConfig: (target: "superassistant-http" | "superassistant-stdio") => void;
+  onExportConfig: () => void;
   onGoConfig: () => void;
 }) {
   const isRunning = Boolean(status?.running);
@@ -94,7 +99,6 @@ export function ConnectTab({
     status?.relayAuthMode === "oauth" ||
     (project.tunnel === "worker-relay" && project.relayAuthMode === "oauth")
   );
-  const [saTransport, setSaTransport] = React.useState<SuperAssistantTransport>("http");
   const [oauthAdminToken, setOauthAdminToken] = React.useState("");
   const [oauthStatus, setOauthStatus] = React.useState<RelayOAuthStatus | null>(null);
   const [createdStaticClient, setCreatedStaticClient] = React.useState<RelayStaticOAuthClientCreated | null>(null);
@@ -264,7 +268,7 @@ export function ConnectTab({
   const isStatefulMode = activeSessionMode === "stateful";
   const canExportHttp = hasGeneratedToken && isRunning;
   const exportDisabled =
-    busyAction !== null ||
+    busyAction !== null || !isRunning || !status?.credentialVersion ||
     (saTransport === "http" && !canExportHttp) ||
     (saTransport === "stdio" && !hasRuntimeConfig);
 
@@ -444,9 +448,7 @@ export function ConnectTab({
                   variant="secondary"
                   size="sm"
                   disabled={exportDisabled}
-                  onClick={() =>
-                    onExportConfig(saTransport === "http" ? "superassistant-http" : "superassistant-stdio")
-                  }
+                  onClick={onExportConfig}
                 >
                   <FileOutput className="size-3.5" aria-hidden="true" />
                   一键写入配置文件
@@ -488,25 +490,28 @@ export function ConnectTab({
             )}
 
             {saTransport === "stdio" && !hasRuntimeConfig ? null : (
-              <>
-                <CodeBlock
-                  title={
-                    saTransport === "http"
-                      ? "2A · mcp-superassistant.config.json（Streamable HTTP · 推荐）"
-                      : "2A · mcp-superassistant.config.json（stdio 独立进程）"
-                  }
-                  code={
-                    saTransport === "http"
-                      ? snippets.superAssistantHttpConfig
-                      : snippets.superAssistantStdioConfig
-                  }
-                />
-
-                <CodeBlock
-                  title="2B · 在终端运行本地代理（启动后监听 http://localhost:3006/mcp）"
-                  code={exportedInfo?.proxyCommand ?? snippets.superAssistantProxyCommand}
-                />
-              </>
+              <CodeBlock
+                title={
+                  saTransport === "http"
+                    ? "2A · mcp-superassistant.config.json（Streamable HTTP · 推荐）"
+                    : "2A · mcp-superassistant.config.json（stdio 独立进程）"
+                }
+                code={
+                  saTransport === "http"
+                    ? snippets.superAssistantHttpConfig
+                    : snippets.superAssistantStdioConfig
+                }
+              />
+            )}
+            {exportedInfo ? (
+              <CodeBlock
+                title="2B · 在终端运行本地代理（启动后监听 http://localhost:3006/mcp）"
+                code={exportedInfo.proxyCommand}
+              />
+            ) : (
+              <Alert variant="info">
+                2B · 请先点击「一键写入配置文件」，再复制代理启动命令。切换项目、传输方式或重启、轮换密钥后需重新写入。
+              </Alert>
             )}
           </>
         ) : snippets && isOAuthRelayMode ? (
@@ -723,7 +728,7 @@ export function ConnectTab({
         num={3}
         done={false}
         title={isSuperAssistantMode ? "在 Chrome 扩展中连接并开始对话" : "快速自检连通性"}
-        description="连上后每次调用都会实时进入「安全审计」标签页，可逐条查看参数与拦截细则。"
+        description={auditHint(status?.safetyMode ?? project.safetyMode, status?.configSummary?.auditEnabled)}
       >
         {isSuperAssistantMode && snippets && (
           <>
