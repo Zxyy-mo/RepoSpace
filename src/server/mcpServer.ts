@@ -724,7 +724,7 @@ export function registerSecureTools(server: McpServer, input: RuntimeConfig, pro
     const codexCreateDescription = providers.includes("codex")
       ? "Queue a task for Codex. Automatically routes to the Studio-managed codex worker (with Studio approval); use agent_task_create to choose among configured local agents."
       : providers.length > 0
-        ? `Queue a task for the legacy manual CLI codex-worker (requires running npm run codex-worker manually). Studio-managed agents (${providers.join(", ")}) do NOT claim tasks from this tool; use agent_task_create instead.`
+        ? `Queue a task for the legacy manual CLI codex-worker (requires starting the packaged dist/cli/codexWorker.js manually). Studio-managed agents (${providers.join(", ")}) do NOT claim tasks from this tool; use agent_task_create instead.`
         : "Queue a structured task for a local Codex worker to execute outside this MCP request.";
     server.registerTool(
       "codex_task_create",

@@ -268,7 +268,7 @@ export function ConnectTab({
     snippets.bearerToken !== OAUTH_MANAGED_TOKEN_SENTINEL
   );
   const hasUsableCredential = Boolean(hasGeneratedToken && isRunning && revealSecrets);
-  const hasRuntimeConfig = Boolean(status?.configPath);
+  const hasRuntimeConfig = Boolean(status?.configPath && !snippets?.stdioWarning);
   const activeSessionMode = status?.configSummary?.sessionMode ?? project.sessionMode;
   const isStatefulMode = activeSessionMode === "stateful";
   const canExportHttp = hasGeneratedToken && isRunning;
@@ -483,7 +483,7 @@ export function ConnectTab({
 
             {saTransport === "stdio" && !hasRuntimeConfig && (
               <Alert variant="warning">
-                尚未生成受信任的 <code className="font-mono">runtime.config.json</code>。请先启动一次服务初始化项目，再导出 stdio 配置。
+                {snippets.stdioWarning ?? "尚未生成受信任的 runtime.config.json。请先启动一次服务初始化项目，再导出 stdio 配置。"}
               </Alert>
             )}
 

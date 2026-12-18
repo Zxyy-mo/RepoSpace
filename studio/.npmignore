@@ -1,0 +1,2 @@
+# Use the root package's files allowlist. Falling back to .gitignore drops the built Studio.
+node_modules/

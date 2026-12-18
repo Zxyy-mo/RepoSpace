@@ -199,6 +199,8 @@ describe("one-click Studio launcher (scripts/start_studio.mjs)", () => {
     }
     await fs.mkdir(path.join(dir, "scripts"));
     await fs.copyFile(path.join(REPO_ROOT, launcher), path.join(dir, launcher));
+    await fs.mkdir(path.join(dir, "bin"));
+    await fs.copyFile(path.join(REPO_ROOT, "bin/startup.mjs"), path.join(dir, "bin/startup.mjs"));
     const guard = await write("no-spawn.cjs", 'require("node:child_process").spawn = () => { throw Error("unexpected spawn"); };');
     const run = (...args: string[]) => runNode(["--require", guard, "--", launcher, ...args], dir);
     const check = (...args: string[]) => run("--check-only", ...args);

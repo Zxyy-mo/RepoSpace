@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --
 import { bridgeHelp, runBridge } from "../bin/bridge.mjs";
 
 const args = process.argv.slice(2);
@@ -7,8 +7,8 @@ try {
   if (!args.length || (args.length === 1 && ["--help", "-h"].includes(args[0]))) {
     console.log(bridgeHelp);
   } else if (["ui", "studio"].includes(args[0])) {
-    process.argv = [process.execPath, process.argv[1], ...args.slice(1)];
-    await import("../dist/cli/studioServer.js");
+    const { runStudioCli } = await import("../dist/cli/studioServer.js");
+    await runStudioCli(args.slice(1));
   } else {
     await runBridge(args);
   }

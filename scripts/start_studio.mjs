@@ -1,33 +1,16 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-
-export const ALLOWED_STUDIO_ENV_KEYS = new Set([
-  "RELAY_BASE_URL",
-  "RELAY_ADMIN_TOKEN",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-  "REPOSPACE_STATE_DIR"
-]);
+import { REPO_ROOT, defaultStudioEnvPath, isSupportedNodeVersion, loadPrivateStudioEnv } from "../bin/startup.mjs";
+export {
+  ALLOWED_STUDIO_ENV_KEYS, REPO_ROOT, defaultStudioEnvPath, isSupportedNodeVersion, loadPrivateStudioEnv, parseStudioEnvText
+} from "../bin/startup.mjs";
 
 const IGNORED_SCAN_DIRS = new Set(["node_modules", "dist", ".git", ".wrangler"]);
-const MAX_ENV_FILE_BYTES = 16 * 1024;
-
-export function isSupportedNodeVersion(versionString = process.versions.node) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(versionString ?? "").trim());
-  if (!match) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  return (major === 22 && minor >= 18) || major === 24 || major === 26;
-}
 
 export function parseStartupArgs(rawArgs) {
   const args = rawArgs[0] === "--" ? rawArgs.slice(1) : [...rawArgs];
@@ -81,38 +64,6 @@ export function parseStartupArgs(rawArgs) {
     throw new Error("--rebuild and --no-build cannot be used together.");
   }
   return options;
-}
-
-export function defaultStudioEnvPath(homeDir = os.homedir()) {
-  return path.join(homeDir, ".repospace", "studio.env");
-}
-
-export function parseStudioEnvText(content) {
-  const values = {};
-  const ignoredKeys = [];
-  for (const [index, rawLine] of content.split(/\r?\n/).entries()) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const withoutExport = trimmed.startsWith("export ") ? trimmed.slice(7).trim() : trimmed;
-    const eqIndex = withoutExport.indexOf("=");
-    if (eqIndex <= 0) continue;
-    const key = withoutExport.slice(0, eqIndex).trim();
-    if (!/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
-
-    const rawValue = withoutExport.slice(eqIndex + 1).trim();
-    const quoted = /^(["'])(.*?)\1\s*(?:#.*)?$/.exec(rawValue);
-    const value = quoted ? quoted[2] : rawValue.split("#", 1)[0].trimEnd();
-    if (value.includes("\0")) throw new Error(`NUL in ${key} on line ${index + 1}.`);
-
-    if (!ALLOWED_STUDIO_ENV_KEYS.has(key)) {
-      ignoredKeys.push(key);
-      continue;
-    }
-    if (value !== "") {
-      values[key] = value;
-    }
-  }
-  return { values, ignoredKeys };
 }
 
 async function newestMtimeMs(targetPath) {
@@ -210,35 +161,6 @@ function hasDependencies(dirPath, markerSegments) {
   return fsSync.existsSync(path.join(dirPath, ...markerSegments));
 }
 
-export async function loadPrivateStudioEnv(envFilePath, currentEnv = process.env, safeFileModulePath = path.join(REPO_ROOT, "dist", "utils", "safeFile.js")) {
-  const resolvedPath = path.resolve(envFilePath);
-  const safeFile = await import(pathToFileURL(safeFileModulePath).href);
-  const handle = await safeFile.openRegularFile(resolvedPath, { privateOwner: true, singleLink: true });
-  let text;
-  try {
-    const bytes = await safeFile.readBoundedFile(handle, MAX_ENV_FILE_BYTES + 1);
-    if (bytes.length > MAX_ENV_FILE_BYTES) {
-      throw new Error(`Private studio env file exceeds ${MAX_ENV_FILE_BYTES} bytes: ${resolvedPath}`);
-    }
-    text = bytes.toString("utf8");
-  } finally {
-    await handle.close();
-  }
-
-  const { values, ignoredKeys } = parseStudioEnvText(text);
-  const applied = {};
-  const loadedKeys = [];
-  const relayKeys = ["RELAY_BASE_URL", "RELAY_ADMIN_TOKEN"];
-  const shellDefinesRelay = relayKeys.some((key) => Object.hasOwn(currentEnv, key));
-  for (const [key, value] of Object.entries(values)) {
-    if (!Object.hasOwn(currentEnv, key) && !(shellDefinesRelay && relayKeys.includes(key))) {
-      applied[key] = value;
-      loadedKeys.push(key);
-    }
-  }
-  return { env: applied, loadedKeys, ignoredKeys };
-}
-
 function logStep(message) {
   process.stdout.write(`[RepoSpace] ${message}\n`);
 }
@@ -265,6 +187,7 @@ Forwarded Studio options:
   --port <port>                  Local Studio port (default: 8766)
   --project-root <dir>           Default workspace directory
   --no-open                      Do not automatically open the browser
+  --no-secrets                   Hide the sign-in URL and access token
 
 Optional private env file (~/.repospace/studio.env):
   Must be a private non-symlink file owned by the current user (0600 on Linux/macOS, private ACL on Windows).
@@ -351,10 +274,10 @@ async function main() {
     if (!options.envFile) await fs.lstat(envFilePath);
     const loaded = await loadPrivateStudioEnv(envFilePath, process.env);
     extraEnv = loaded.env;
-    if (loaded.loadedKeys.length > 0) {
+    if (!options.forwardedArgs.includes("--no-secrets") && loaded.loadedKeys.length > 0) {
       logStep(`Loaded private env keys from ${envFilePath}: ${loaded.loadedKeys.join(", ")}`);
     }
-    if (loaded.ignoredKeys.length > 0) {
+    if (!options.forwardedArgs.includes("--no-secrets") && loaded.ignoredKeys.length > 0) {
       logStep(`Ignored non-allowlisted keys in ${envFilePath}: ${loaded.ignoredKeys.join(", ")}`);
     }
   } catch (error) {

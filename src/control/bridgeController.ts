@@ -25,6 +25,7 @@ import {
   addsRelayCapabilities, assertRelayAuth, historicalCapabilities, relayCapabilities, rotatedCredentials,
   type RelayCapability, type RelayConnectorState
 } from "./relayAuthorization.js";
+import { codexWorkerCommand } from "./runtimeCommands.js";
 import { CLIENT_PRESET_SETTINGS } from "./clientPresetSettings.js";
 
 const execFileAsync = promisify(execFile);
@@ -871,12 +872,12 @@ async function preflightStartOptions(
 
   const runtimeEntry = path.resolve(options.runtime ?? path.join(REPO_ROOT, "dist", "index.js"));
   if (!fsSync.existsSync(runtimeEntry)) {
-    throw new Error(`Runtime entry not found: ${runtimeEntry}. Run npm run build first.`);
+    throw new Error(`Runtime entry not found: ${runtimeEntry}. Check the RepoSpace installation with repospace doctor.`);
   }
   if (tunnelMode === "worker-relay") {
     const runnerEntry = path.resolve(REPO_ROOT, "dist", "cli", "relayRunner.js");
     if (!fsSync.existsSync(runnerEntry)) {
-      throw new Error(`Relay runner entry not found: ${runnerEntry}. Run npm run build first.`);
+      throw new Error(`Relay runner entry not found: ${runnerEntry}. Check the RepoSpace installation with repospace doctor.`);
     }
   }
 
@@ -1110,7 +1111,7 @@ async function startBridgeUnlocked(
   }
   const runtimeEntry = path.resolve(options.runtime ?? path.join(REPO_ROOT, "dist", "index.js"));
   if (!fsSync.existsSync(runtimeEntry)) {
-    throw new Error(`Runtime entry not found: ${runtimeEntry}. Run npm run build first.`);
+    throw new Error(`Runtime entry not found: ${runtimeEntry}. Check the RepoSpace installation with repospace doctor.`);
   }
 
   const relayPlan = tunnelMode === "worker-relay"
@@ -1187,7 +1188,7 @@ async function startBridgeUnlocked(
       extensionsEnabled: config.extensions.enabled,
       hostMcpEnabled: config.extensions.hostMcpEnabled,
       codexWorkerCommand: config.codexHandoff.enabled
-        ? `npm run --silent codex-worker -- --config ${configPath}`
+        ? codexWorkerCommand(REPO_ROOT, configPath)
         : undefined,
       runtime: {
         pid: runtime.pid,
@@ -1384,7 +1385,8 @@ export async function getBridgeStatus(
     codexHandoffEnabled: state.codexHandoffEnabled,
     extensionsEnabled: state.extensionsEnabled,
     hostMcpEnabled: state.hostMcpEnabled,
-    codexWorkerCommand: state.codexWorkerCommand,
+    codexWorkerCommand: state.codexHandoffEnabled && candidateConfigPath
+      ? codexWorkerCommand(REPO_ROOT, candidateConfigPath) : undefined,
     projectRoot: state.projectRoot,
     startedAt: state.startedAt,
     stoppedAt: state.stoppedAt,
@@ -1438,14 +1440,14 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
   // relay credentials or stopping the currently running bridge.
   const runtimeEntry = path.resolve(options.runtime ?? path.join(REPO_ROOT, "dist", "index.js"));
   if (!fsSync.existsSync(runtimeEntry)) {
-    throw new Error(`Runtime entry not found: ${runtimeEntry}. Run npm run build first.`);
+    throw new Error(`Runtime entry not found: ${runtimeEntry}. Check the RepoSpace installation with repospace doctor.`);
   }
   await assertNotSymlinkOrNonRegularIfExists(path.join(realStateDir, "runtime.out.log"));
   await assertNotSymlinkOrNonRegularIfExists(path.join(realStateDir, "runtime.err.log"));
   if (state.tunnel.mode === "worker-relay") {
     const runnerEntry = path.resolve(REPO_ROOT, "dist", "cli", "relayRunner.js");
     if (!fsSync.existsSync(runnerEntry)) {
-      throw new Error(`Relay runner entry not found: ${runnerEntry}. Run npm run build first.`);
+      throw new Error(`Relay runner entry not found: ${runnerEntry}. Check the RepoSpace installation with repospace doctor.`);
     }
     await assertNotSymlinkOrNonRegularIfExists(path.join(realStateDir, "relay-runner.out.log"));
     await assertNotSymlinkOrNonRegularIfExists(path.join(realStateDir, "relay-runner.err.log"));
@@ -1885,7 +1887,7 @@ async function startWorkerRelayRunner(
 ): Promise<TunnelState> {
   const runnerEntry = path.resolve(REPO_ROOT, "dist", "cli", "relayRunner.js");
   if (!fsSync.existsSync(runnerEntry)) {
-    throw new Error(`Relay runner entry not found: ${runnerEntry}. Run npm run build first.`);
+    throw new Error(`Relay runner entry not found: ${runnerEntry}. Check the RepoSpace installation with repospace doctor.`);
   }
   const outPath = path.join(stateDir, "relay-runner.out.log");
   const errPath = path.join(stateDir, "relay-runner.err.log");

@@ -1,5 +1,8 @@
 import path from "node:path";
+import { shellQuotePath } from "./runtimeCommands.js";
 import { REPO_ROOT, type BridgeStatusSnapshot } from "./bridgeController.js";
+
+export { shellQuotePath } from "./runtimeCommands.js";
 
 export type ClientSnippetsBundle = {
   authMode: "static-bearer" | "relay-jwt";
@@ -17,13 +20,9 @@ export type ClientSnippetsBundle = {
   remoteHttpEndpoint: string;
   bearerToken: string;
   stdioCommandPreview: string;
+  stdioWarning?: string;
   oauthProtectedResourceUrl?: string;
 };
-
-export function shellQuotePath(filePath: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === "win32") return `"${filePath.replace(/"/g, '""').replace(/%/g, "%%")}"`;
-  return `'${filePath.replace(/'/g, "'\\''")}'`;
-}
 
 export function superAssistantProxyCommand(configFile: string): string {
   return `npx -y @srbhptl39/mcp-superassistant-proxy@0.1.9 --config ${shellQuotePath(configFile)} --outputTransport streamableHttp`;
@@ -52,7 +51,10 @@ export function generateClientSnippets(
 ): ClientSnippetsBundle {
   const repoRoot = options.repoRoot ?? REPO_ROOT;
   const runtimeEntry = path.join(repoRoot, "dist", "index.js");
-  const configPath = status.configPath;
+  const stdioWarning = /(?:^|[\\/])_npx[\\/]/i.test(repoRoot)
+    ? "npx 临时缓存可能被清理。请使用托管 HTTP，或从稳定的全局安装目录启动 RepoSpace 后再导出 stdio。"
+    : undefined;
+  const configPath = stdioWarning ? undefined : status.configPath;
   const authMode: "static-bearer" | "relay-jwt" =
     status.configSummary?.authMode === "relay-jwt" || status.relayAuthMode === "oauth"
       ? "relay-jwt"
@@ -148,6 +150,7 @@ export function generateClientSnippets(
     remoteHttpEndpoint,
     bearerToken,
     stdioCommandPreview,
+    stdioWarning,
     ...(oauthProtectedResourceUrl ? { oauthProtectedResourceUrl } : {})
   };
 }

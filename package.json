@@ -9,7 +9,23 @@
   },
   "license": "Apache-2.0",
   "type": "module",
+  "bin": {
+    "repospace": "bin/repospace.mjs"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "studio/dist/",
+    "examples/first-project/note.txt",
+    "scripts/workspace_edit.py",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+    "SECURITY.md",
+    "SOURCES.md"
+  ],
   "scripts": {
+    "prepack": "npm run build:all",
     "build": "tsc -p tsconfig.json",
     "build:studio": "npm run build --prefix studio",
     "build:all": "npm run build && npm run build:studio",
@@ -20,9 +36,9 @@
     "lint": "tsc --noEmit -p tsconfig.json",
     "lint:studio": "npm run lint --prefix studio",
     "start": "node dist/index.js --config=examples/config.example.json",
-    "bridge": "node scripts/secure_bridge.mjs",
-    "studio": "node dist/cli/studioServer.js",
-    "ui": "node dist/cli/studioServer.js",
+    "bridge": "node -- scripts/secure_bridge.mjs",
+    "studio": "node -- dist/cli/studioServer.js",
+    "ui": "node -- dist/cli/studioServer.js",
     "codex-worker": "node dist/cli/codexWorker.js",
     "relay-runner": "node dist/cli/relayRunner.js"
   },

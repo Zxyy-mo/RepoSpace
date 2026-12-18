@@ -44,7 +44,7 @@ export default function App() {
             borderColor: "var(--badge-danger-border)"
           }}
         >
-          {loadError ?? "Studio 服务未响应，请确认终端中 npm run ui 仍在运行。"}
+          {loadError ?? "Studio 服务未响应，请确认终端中的 RepoSpace Studio 仍在运行。"}
         </div>
       </main>
     );

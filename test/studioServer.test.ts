@@ -126,6 +126,16 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(JSON.stringify(maskSnippetsSynchronously(snippets))).not.toContain(started.token);
   });
 
+  it("keeps temporary npx paths out of stdio exports and recommends HTTP", () => {
+    for (const repoRoot of ["/tmp/_npx/hash/node_modules/repospace", "C:\\npm-cache\\_npx\\hash\\node_modules\\repospace"]) {
+      const snippets = generateClientSnippets({ running: true, configPath: "/safe/config.json" }, { projectRoot: "/repo", repoRoot });
+      expect(snippets.stdioWarning).toContain("HTTP");
+      expect(snippets.stdioCommandPreview).toBe("");
+      expect(snippets.superAssistantStdioConfig).toBe("");
+      expect(snippets.superAssistantHttpConfig).toContain("streamable-http");
+    }
+  });
+
   it("blocks copying masked tokens, headers, configs and placeholder commands", () => {
     const token = "test-only-secret-12345";
     const snippets = generateClientSnippets({ running: true, token }, { projectRoot: "/tmp", maskSecret: true });

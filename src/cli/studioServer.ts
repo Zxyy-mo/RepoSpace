@@ -1,18 +1,33 @@
+import { parseArgs } from "node:util";
+import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { DEFAULT_STUDIO_PORT, STUDIO_LOGIN_TICKET_TTL_MS, startStudioServer } from "../studio/studioServer.js";
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const portRaw = parseFlagValue(args, "port");
-  const port = portRaw ? Number(portRaw) : DEFAULT_STUDIO_PORT;
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`Invalid --port value: ${String(portRaw)}`);
+export async function runStudioCli(args: string[], loadEnv?: (file?: string) => Promise<void>): Promise<void> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      port: { type: "string" },
+      "project-root": { type: "string" },
+      "no-open": { type: "boolean" },
+      "no-secrets": { type: "boolean" },
+      ...(loadEnv && { "env-file": { type: "string" as const } }),
+      help: { type: "boolean", short: "h" }
+    }
+  });
+  if (values.help) {
+    console.log("repospace studio [--port <port>] [--project-root <dir>] [--no-open] [--no-secrets] [--env-file <path>]");
+    return;
   }
-  const projectRoot = parseFlagValue(args, "project-root");
-  if ((args.includes("--project-root") || projectRoot !== undefined) && (!projectRoot?.trim() || projectRoot.startsWith("--"))) {
-    throw new Error("--project-root requires a directory.");
+  const port = Number(values.port ?? DEFAULT_STUDIO_PORT);
+  if (!Number.isInteger(port) || port < 0 || port > 65535 || (values.port !== undefined && !/^\d+$/.test(values.port))) {
+    throw new Error("--port requires an integer between 0 and 65535.");
   }
-  const noOpen = args.includes("--no-open");
+  const projectRoot = values["project-root"];
+  if (projectRoot !== undefined && !projectRoot.trim()) throw new Error("--project-root requires a directory.");
+  const file = values["env-file"];
+  if (file !== undefined && (typeof file !== "string" || !file.trim())) throw new Error("--env-file requires a path.");
+  await loadEnv?.(file);
 
   const running = await startStudioServer({
     port,
@@ -24,18 +39,20 @@ async function main(): Promise<void> {
       "",
       "RepoSpace — Local Setup Studio",
       "------------------------------------------------------------",
-      `Local URL (auto sign-in): ${running.authUrl}`,
+      ...(values["no-secrets"] ? [] : [
+        `Local URL (auto sign-in): ${running.authUrl}`,
+        `Access Token            : ${running.bootstrapToken}`,
+        `Auto sign-in link works once and expires after ${STUDIO_LOGIN_TICKET_TTL_MS / 60_000} minutes.`,
+        ...(projectRoot ? [`Default Project Root    : ${projectRoot}`] : [])
+      ]),
       `Direct URL              : ${running.url}`,
-      `Access Token            : ${running.bootstrapToken}`,
-      `Auto sign-in link works once and expires after ${STUDIO_LOGIN_TICKET_TTL_MS / 60_000} minutes.`,
-      ...(projectRoot ? [`Default Project Root    : ${projectRoot}`] : []),
       "Security                : Bound strictly to 127.0.0.1 (never tunneled)",
       "Press Ctrl+C to stop the Studio UI server.",
       ""
     ].join("\n")
   );
 
-  if (!noOpen) {
+  if (!values["no-open"]) {
     openBrowserBestEffort(running.authUrl);
   }
 
@@ -44,15 +61,6 @@ async function main(): Promise<void> {
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
-}
-
-function parseFlagValue(args: string[], flagName: string): string | undefined {
-  const prefix = `--${flagName}=`;
-  const equalsArg = args.find((arg) => arg.startsWith(prefix));
-  if (equalsArg) return equalsArg.slice(prefix.length);
-  const index = args.indexOf(`--${flagName}`);
-  if (index >= 0 && args[index + 1]) return args[index + 1];
-  return undefined;
 }
 
 function openBrowserBestEffort(url: string): void {
@@ -72,7 +80,9 @@ function openBrowserBestEffort(url: string): void {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
-});
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  runStudioCli(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

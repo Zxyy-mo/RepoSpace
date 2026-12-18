@@ -1082,6 +1082,9 @@ async function handleApiRequest(context: {
       throw new StudioHttpError(400, "未找到有效的静态 Bearer Token 或 HTTP 端点，请重启服务后重试。");
     }
     const snippets = generateClientSnippets(fullStatus, { projectRoot, maskSecret: false });
+    if (body.target === "superassistant-stdio" && snippets.stdioWarning) {
+      throw new StudioHttpError(409, snippets.stdioWarning);
+    }
     const content = body.target === "superassistant-stdio"
       ? snippets.superAssistantStdioConfig
       : snippets.superAssistantHttpConfig;
@@ -1393,7 +1396,7 @@ async function serveStaticAsset(
 ): Promise<void> {
   if (!fsSync.existsSync(path.join(staticDir, "index.html"))) {
     sendJson(res, 503, {
-      error: "Local Setup Studio UI is not built yet. Run `npm run build:studio` and reload."
+      error: "Studio assets are missing. Check the installation with repospace doctor."
     });
     return;
   }

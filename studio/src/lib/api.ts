@@ -215,6 +215,7 @@ export type ClientSnippetsBundle = {
   remoteHttpEndpoint: string;
   bearerToken: string;
   stdioCommandPreview: string;
+  stdioWarning?: string;
   oauthProtectedResourceUrl?: string;
 };
 

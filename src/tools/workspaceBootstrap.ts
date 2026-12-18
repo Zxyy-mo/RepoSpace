@@ -155,6 +155,6 @@ async function inspectHandoff(config: RuntimeConfig) {
     managedQueued: tasks.filter((task) => task.status === "queued" && Boolean(task.providerId)).length,
     unmanagedQueued: tasks.filter((task) => task.status === "queued" && !task.providerId).length,
     running: tasks.filter((task) => task.status === "running").length,
-    workerCommand: "npm run --silent codex-worker -- --config <runtime.config.json>"
+    workerCommand: "node <repospace>/dist/cli/codexWorker.js --config <runtime.config.json>"
   };
 }

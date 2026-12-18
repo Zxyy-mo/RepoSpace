@@ -20,7 +20,7 @@ export function LoginView({
     event.preventDefault();
     const cleaned = token.trim();
     if (!cleaned) {
-      setError("请粘贴终端启动 npm run ui 时输出的一次性访问 Token。");
+      setError("请粘贴启动 Studio 时终端显示的访问 Token。使用 --no-secrets 时请通过自动打开的浏览器登录。");
       return;
     }
     setSubmitting(true);

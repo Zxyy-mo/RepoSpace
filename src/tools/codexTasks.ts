@@ -72,7 +72,7 @@ export async function codexTaskCreateTool(
         reused,
         workerOnline,
         ...(routedToManagedCodex && taskProviderId === "codex" ? { routedToManagedProvider: "codex" as const } : {}),
-        workerCommand: taskProviderId ? undefined : "npm run --silent codex-worker -- --config <runtime.config.json> --once",
+        workerCommand: taskProviderId ? undefined : "node <repospace>/dist/cli/codexWorker.js --config <runtime.config.json> --once",
         note,
         nextAction: {
           tool: "codex_task_status",
