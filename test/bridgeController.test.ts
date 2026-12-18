@@ -4,7 +4,8 @@ import { promisify } from "node:util";
 import { privateFixture } from "./helpers.js";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getBridgeStatus, inspectEnvironment, restartBridge, rotateBridge, startBridge, stopBridge, writePrivateFileAtomic } from "../src/control/bridgeController.js";
+import { applyPresetDefaults, buildRuntimeConfig, getBridgeStatus, inspectEnvironment, restartBridge, rotateBridge, startBridge, stopBridge, writePrivateFileAtomic } from "../src/control/bridgeController.js";
+import { ConfigSchema } from "../src/config/config.js";
 import * as transport from "../src/net/envProxy.js";
 
 describe("bridge controller lifecycle and metadata", () => {
@@ -25,7 +26,27 @@ describe("bridge controller lifecycle and metadata", () => {
     await fs.rm(scratch, { recursive: true, force: true });
   });
 
-  it("redacts only stdout for CLI start and rotate and keeps the default token contract", async () => {
+  it("requires an explicit project and enforces every strict-mode restriction", async () => {
+    await expect(startBridge({})).rejects.toThrow(/--project-root/);
+    await expect(getBridgeStatus({ projectRoot: " " })).rejects.toThrow(/--project-root/);
+    expect(applyPresetDefaults({})).toMatchObject({
+      host: "127.0.0.1", safetyMode: "read-only-strict", tunnel: "none", allowExec: false
+    });
+    const config = buildRuntimeConfig(projectRoot, 8765, "TOKEN", {
+      allowExec: true, denySecretsRead: false, enableCodexHandoff: true, auditEnabled: true,
+      extensionConfig: { enabled: true, hostMcpEnabled: true }
+    });
+    const reparsed = ConfigSchema.parse({
+      ...config, policy: { ...config.policy, denySecretsRead: false, allowExec: true },
+      codexHandoff: { enabled: true }, extensions: { hostMcpEnabled: true }, audit: { enabled: true }
+    });
+    for (const checked of [config, reparsed]) expect(checked).toMatchObject({
+      safetyMode: "read-only-strict", policy: { allowExec: false, denySecretsRead: true },
+      audit: { enabled: false }, codexHandoff: { enabled: false }, extensions: { hostMcpEnabled: false }
+    });
+  });
+
+  it("redacts CLI output unless explicitly requested and preserves the saved token", async () => {
     const run = async (action: string, ...args: string[]) => {
       const { stdout } = await promisify(execFile)(process.execPath, [
         "scripts/secure_bridge.mjs", action, "--project-root", projectRoot, "--state-dir", stateDir, ...args
@@ -34,7 +55,7 @@ describe("bridge controller lifecycle and metadata", () => {
     };
     const readState = async () => JSON.parse(await fs.readFile(path.join(stateDir, "bridge-state.json"), "utf8"));
     try {
-      const start = await run("start", "--port", "0", "--redact");
+      const start = await run("start", "--port", "0");
       const first = await readState();
       expect(first.token.length).toBeGreaterThan(10);
       expect(start).toEqual({ ...first, token: "REDACTED" });
@@ -42,7 +63,10 @@ describe("bridge controller lifecycle and metadata", () => {
       const next = await readState();
       expect(next.token).not.toBe(first.token);
       expect(rotate).toEqual({ ...next, token: "REDACTED" });
-      expect(await run("rotate")).toEqual(await readState());
+      expect((await run("status")).token).toBe("REDACTED");
+      expect((await run("status", "--show-token")).token).toBe(next.token);
+      expect((await run("rotate")).token).toBe("REDACTED");
+      expect(await run("rotate", "--show-token")).toEqual(await readState());
     } finally {
       await stopBridge({ projectRoot, stateDir });
     }

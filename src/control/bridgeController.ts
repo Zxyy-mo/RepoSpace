@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { ConfigSchema, enforceSafetyMode, SafetyModeSchema, type AgentPaths, type RuntimeConfig } from "../config/config.js";
+import { ConfigSchema, SafetyModeSchema, type AgentPaths, type RuntimeConfig } from "../config/config.js";
 import { readBoundedResponseBytes } from "../net/boundedResponse.js";
 import { formatNetworkError, normalizeRelayProxyUrl, proxyAwareFetch, proxyEnvOverride } from "../net/envProxy.js";
 import { defaultSandboxContainerName } from "../sandbox/dockerArgs.js";
@@ -378,6 +378,11 @@ function childEnv(options: BridgeStartOptions, extra: Record<string, string>): N
   return env;
 }
 
+function requireProjectRoot(options: BridgeLocation): string {
+  if (!options.projectRoot?.trim()) throw new Error("An explicit --project-root <dir> is required.");
+  return path.resolve(options.projectRoot);
+}
+
 export function resolveStatePaths(options: BridgeLocation): {
   projectRoot: string;
   stateDir: string;
@@ -385,7 +390,7 @@ export function resolveStatePaths(options: BridgeLocation): {
   configPath: string;
   relayStatePath: string;
 } {
-  const projectRoot = path.resolve(options.projectRoot ?? process.cwd());
+  const projectRoot = requireProjectRoot(options);
   const stateDir = path.resolve(options.stateDir ?? projectServiceStatePath(projectRoot));
   const statePath = path.join(stateDir, "bridge-state.json");
   const configPath = path.resolve(options.config ?? path.join(stateDir, "runtime.config.json"));
@@ -398,6 +403,7 @@ export function applyPresetDefaults(options: BridgeStartOptions): BridgeStartOpt
   const clientPreset = options.clientPreset;
 
   if (clientPreset) {
+    if (!ClientPresetSchema.safeParse(clientPreset).success) throw new Error("Unsupported client preset.");
     const settings = CLIENT_PRESET_SETTINGS[clientPreset];
     merged.tunnel ??= settings.tunnel;
     merged.toolProfile ??= settings.toolProfile;
@@ -407,17 +413,20 @@ export function applyPresetDefaults(options: BridgeStartOptions): BridgeStartOpt
     merged.maxBatchReadBytes ??= settings.maxBatchReadBytes;
     merged.maxOutputBytes ??= settings.maxOutputBytes;
   }
-  if (clientPreset === "local-cli") {
-    merged.host ??= "127.0.0.1";
-    merged.safetyMode ??= "read-only-strict";
-  } else if (clientPreset === "gemini-devmode" && merged.tunnel === "worker-relay") {
+  merged.host ??= "127.0.0.1";
+  merged.safetyMode ??= "read-only-strict";
+  merged.tunnel ??= "none";
+  if (clientPreset === "gemini-devmode" && merged.tunnel === "worker-relay") {
     merged.relayAuthMode ??= "oauth";
   }
 
   const safetyMode = merged.safetyMode;
   if (safetyMode === "read-only-strict") {
-    merged.allowExec ??= false;
-    merged.codexHandoff ??= false;
+    merged.allowExec = false;
+    merged.denySecretsRead = true;
+    merged.codexHandoff = merged.enableCodexHandoff = false;
+    merged.hostMcp = merged.hostMcpEnabled = false;
+    merged.auditEnabled = false;
   } else if (safetyMode === "read-only-sandbox") {
     merged.allowExec ??= true;
     merged.codexHandoff ??= false;
@@ -446,6 +455,7 @@ export function buildRuntimeConfig(
     throw new Error("--mount-mode rw is no longer supported; the sandbox always uses a filtered ephemeral workspace copy");
   }
   const host = options.host ?? base?.server.host ?? "127.0.0.1";
+  if (host !== "127.0.0.1") throw new Error("Bridge must bind to 127.0.0.1.");
   const extensionDefaults = {
     enabled: options.extensions !== undefined || options.enableExtensions !== undefined
       ? parseBool(options.extensions, false) || parseBool(options.enableExtensions, false)
@@ -488,7 +498,7 @@ export function buildRuntimeConfig(
       : undefined;
 
   const candidate = {
-    safetyMode: options.safetyMode ?? base?.safetyMode,
+    safetyMode: options.safetyMode ?? base?.safetyMode ?? "read-only-strict",
     server: {
       host,
       port,
@@ -539,7 +549,7 @@ export function buildRuntimeConfig(
       taskCancelGraceMs: Number(options.taskCancelGraceMs ?? base?.sandbox.taskCancelGraceMs ?? 2000)
     },
     policy: {
-      allowExec: parseBool(options.allowExec, base?.policy.allowExec ?? true),
+      allowExec: parseBool(options.allowExec, base?.policy.allowExec ?? false),
       execMode: options.execMode ?? base?.policy.execMode ?? "denylist",
       allowedCommands: splitList(options.allowedCommands) ?? base?.policy.allowedCommands,
       denyNetworkCommands: parseBool(options.denyNetworkCommands, base?.policy.denyNetworkCommands ?? true),
@@ -611,8 +621,7 @@ export function buildRuntimeConfig(
     }
   };
 
-  const config = ConfigSchema.parse(candidate);
-  return config.safetyMode === "workspace-direct-edit" ? enforceSafetyMode(config) : config;
+  return ConfigSchema.parse(candidate);
 }
 
 async function resolveLockKey(stateDir: string): Promise<string> {
@@ -1173,7 +1182,7 @@ async function startBridgeUnlocked(
       localMcpUrl,
       publicMcpUrl,
       clientPreset: options.clientPreset,
-      safetyMode: options.safetyMode,
+      safetyMode: config.safetyMode,
       codexHandoffEnabled: config.codexHandoff.enabled,
       extensionsEnabled: config.extensions.enabled,
       hostMcpEnabled: config.extensions.hostMcpEnabled,
@@ -1410,9 +1419,8 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
   }
   const { config: existingRuntimeConfig, configPath } = managedConfig;
 
-  const targetProjectRoot = path.resolve(options.projectRoot ?? state.projectRoot);
   const ownership: ProcessOwnership = {
-    projectRoot: targetProjectRoot,
+    projectRoot,
     stateDir: realStateDir,
     explicitConfigPath: configPath
   };
@@ -1471,11 +1479,11 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
     runtime: options.runtime,
     extensionConfigValue: options.extensionsConfig ? undefined : existingRuntimeConfig.extensions,
     token: randomBytes(32).toString("base64url"),
-    projectRoot: targetProjectRoot,
+    projectRoot,
     port: targetPort
   };
   const rotateConfig = buildRuntimeConfig(
-    targetProjectRoot,
+    projectRoot,
     targetPort,
     rotateStartOptions.tokenEnv ?? existingRuntimeConfig.server.authTokenEnv ?? DEFAULT_TOKEN_ENV,
     { ...rotateStartOptions, extensionConfig },
@@ -1494,14 +1502,14 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
   let rotatedRelayConnector: RelayConnectorState | undefined;
   if (state.tunnel.mode === "worker-relay") {
     rotatedRelayConnector = await rotateRelayPairingSecret(
-      { ...options, projectRoot: targetProjectRoot },
+      { ...options, projectRoot },
       realStateDir
     );
   }
 
   if (runtimeCurrentlyRunning) {
     await stopBridgeUnlocked({
-      projectRoot: targetProjectRoot,
+      projectRoot,
       stateDir: options.stateDir,
       config: configPath
     });
@@ -2050,7 +2058,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     throw new Error("--relay-base-url is required with --tunnel worker-relay");
   }
   const target = normalizeRelayBaseUrl(rawRelayBaseUrl);
-  const savedRuntime = options.baseConfig ?? await readRuntimeConfigIfExists(options.projectRoot ?? process.cwd(), realStateDir);
+  const savedRuntime = options.baseConfig ?? await readRuntimeConfigIfExists(requireProjectRoot(options), realStateDir);
   const proxyUrl = resolveConfiguredRelayProxyUrl(options.relayProxyUrl, savedRuntime?.relay.proxyUrl);
   const pairingSecretEnv = options.relayPairingSecretEnv ?? DEFAULT_RELAY_PAIRING_SECRET_ENV;
   const adminTokenEnv = options.relayAdminTokenEnv ?? DEFAULT_RELAY_ADMIN_TOKEN_ENV;
@@ -2457,7 +2465,7 @@ async function rotateRelayPairingSecret(
   const target = normalizeRelayBaseUrl(relayState.relayBaseUrl);
   const adminTokenEnv = options.relayAdminTokenEnv ?? relayState.adminTokenEnv ?? DEFAULT_RELAY_ADMIN_TOKEN_ENV;
   const adminToken = resolveRelayAdminCredential(target, options, adminTokenEnv);
-  const savedRuntime = options.baseConfig ?? await readRuntimeConfigIfExists(options.projectRoot ?? process.cwd(), realStateDir);
+  const savedRuntime = options.baseConfig ?? await readRuntimeConfigIfExists(requireProjectRoot(options), realStateDir);
   const proxyUrl = resolveConfiguredRelayProxyUrl(options.relayProxyUrl, savedRuntime?.relay.proxyUrl);
 
   const rotated = await callRelayAdmin(
@@ -2762,7 +2770,7 @@ function runtimeCommand(entry: string, configPath: string): string {
 
 async function readLegacyBridgeState(options: BridgeLocation) {
   if (options.stateDir || options.config) return;
-  const projectRoot = await canonicalizePath(options.projectRoot ?? process.cwd());
+  const projectRoot = await canonicalizePath(requireProjectRoot(options));
   const legacyDir = path.join(projectRoot, ".secure-mcp");
   const configPath = path.join(legacyDir, "runtime.config.json");
   const state = await readBridgeStateIfExists(path.join(legacyDir, "bridge-state.json"));

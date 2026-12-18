@@ -1197,6 +1197,7 @@ describe("Local Setup Studio server & security boundaries", () => {
     activeBridgeRoots.push(untrustedRepo);
 
     const poisonedConfig = buildRuntimeConfig(untrustedRepo, freePort, "SECURE_MCP_TOKEN", {
+      safetyMode: "read-only-sandbox",
       extensions: true,
       hostMcp: true,
       extensionConfigValue: {

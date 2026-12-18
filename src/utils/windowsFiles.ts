@@ -1,14 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
-import { createRequire } from "node:module";
+import { windowsKoffi } from "./windowsKoffi.js";
 import path from "node:path";
 
 type Options = { privateOwner?: boolean; singleLink?: boolean; flags?: number; createParents?: boolean };
-const require = createRequire(import.meta.url);
 
 function bindings() {
-  const ffi: typeof import("koffi").default = require("koffi");
+  const ffi = windowsKoffi();
   const kernel = ffi.load("kernel32.dll");
   const adv = ffi.load("advapi32.dll");
   const open = kernel.func("intptr_t __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, intptr_t)");
@@ -121,6 +120,7 @@ export function windowsDirectory(directory: string, create: boolean, acl: boolea
 function missing(e: unknown) { return (e as NodeJS.ErrnoException)?.code === "ENOENT"; }
 
 export function windowsSafeFile(file: string, options: Options): boolean {
+  win(); // Initialization errors must propagate even for a missing path.
   try {
     segments(file);
     const release = directories(path.dirname(file), false, !!options.privateOwner);

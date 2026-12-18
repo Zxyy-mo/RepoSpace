@@ -1,9 +1,9 @@
-import { createRequire } from "node:module";
+import { windowsKoffi } from "./windowsKoffi.js";
 
 // The launcher waits for IPC before spawning its first child. Assign it to
 // the job first so even grandchildren that outlive the adapter are contained.
 export function ownWindowsTree(pid: number): () => void {
-  const ffi: typeof import("koffi").default = createRequire(import.meta.url)("koffi");
+  const ffi = windowsKoffi();
   const k = ffi.load("kernel32.dll");
   const create = k.func("intptr_t __stdcall CreateJobObjectW(void *, void *)");
   const set = k.func("int __stdcall SetInformationJobObject(intptr_t, int, void *, uint32)");

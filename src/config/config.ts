@@ -298,7 +298,7 @@ export function enforceSafetyMode<T extends {
   if (config.safetyMode !== "read-only-strict") return config;
   return {
     ...config,
-    policy: { ...config.policy, allowExec: false },
+    policy: { ...config.policy, allowExec: false, denySecretsRead: true },
     codexHandoff: { ...config.codexHandoff, enabled: false },
     extensions: { ...config.extensions, hostMcpEnabled: false },
     audit: { ...config.audit, enabled: false }
