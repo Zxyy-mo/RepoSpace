@@ -1,6 +1,6 @@
 # RepoSpace 入门图解
 
-[返回中文首页](../README.zh-CN.md) · [下载 58 秒演示](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) · [遇到问题](#遇到问题)
+[返回中文首页](../README.zh-CN.md) · [AI 安全预检（AGENT_SETUP.md）](AGENT_SETUP.md) · [下载 58 秒演示](https://github.com/Zxyy-mo/RepoSpace/releases/download/v0.4.0/gemini-devmode.mp4) · [遇到问题](#遇到问题)
 
 **让 Gemini 读到你刚保存的本地文件。** 你在电脑上改一条取书提醒，点保存，再问 Gemini 几点去取书。如果它能读出你刚改的时间，就说明连接成功了。全程不用写代码、学 Git 或安装 Docker。
 
