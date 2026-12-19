@@ -22,6 +22,7 @@ import {
   type CodexTask
 } from "../codexHandoff/taskStore.js";
 import { isMissingFile } from "../utils/safeFile.js";
+import { REPOSPACE_VERSION } from "../version.js";
 import { detectLocalSystemProxy } from "../net/envProxy.js";
 import { discoverLocalAgents } from "../codexHandoff/agentDiscovery.js";
 import { listWorkerHeartbeats } from "../codexHandoff/workerHeartbeat.js";
@@ -467,7 +468,7 @@ async function handleApiRequest(context: {
       authenticated,
       defaultProjectRoot,
       platform: process.platform,
-      version: "0.4.0",
+      version: REPOSPACE_VERSION,
       studioPort: boundPort,
       mcpDefaultPort: DEFAULT_MCP_PORT,
       ...(authenticated && configuredTrustedRelayUrls[0]

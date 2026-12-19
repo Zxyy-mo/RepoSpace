@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { RuntimeConfig } from "../config/config.js";
 import { StructuredToolError } from "../policy/errors.js";
+import { REPOSPACE_VERSION } from "../version.js";
 
 type ConfiguredMcpServer = RuntimeConfig["extensions"]["mcpServers"][number];
 
@@ -262,7 +263,7 @@ async function withUpstreamClient<T>(
     });
     transport.stderr?.on("data", () => undefined);
     client = new Client(
-      { name: "repospace-extension-gateway", version: "0.4.0" },
+      { name: "repospace-extension-gateway", version: REPOSPACE_VERSION },
       { capabilities: {} }
     );
     await client.connect(transport, {

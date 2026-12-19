@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import type { AgentId } from "../config/config.js";
+import { REPOSPACE_VERSION } from "../version.js";
 import { mergeToolCall, type ToolCallInfo } from "./permissionDetails.js";
 
 export type AgentProtocol = "acp" | "codex-app-server" | "claude-stream-json";
@@ -522,7 +523,7 @@ export async function runCodexAppServerSession(ctx: NativeSessionContext): Promi
   try {
     ctx.progress("Starting codex (native app-server)");
     await sendRequest("initialize", {
-      clientInfo: { name: "repospace", version: "0.4.0" },
+      clientInfo: { name: "repospace", version: REPOSPACE_VERSION },
       capabilities: { experimentalApi: true }
     });
     sendNotification("initialized", {});

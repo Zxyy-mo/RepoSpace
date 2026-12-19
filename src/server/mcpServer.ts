@@ -5,6 +5,7 @@ import { proxyAwareFetch, proxyEnvOverride } from "../net/envProxy.js";
 import { StructuredToolError } from "../policy/errors.js";
 import { resolveAuditLogPath } from "../audit/auditLog.js";
 import { secretEquals } from "../utils/secretEquals.js";
+import { REPOSPACE_VERSION } from "../version.js";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -164,7 +165,7 @@ export function createRegisteredMcpServer(config: RuntimeConfig, edits?: Workspa
   const server = new McpServer(
     {
       name: "repospace",
-      version: "0.4.0"
+      version: REPOSPACE_VERSION
     },
     {
       instructions: [

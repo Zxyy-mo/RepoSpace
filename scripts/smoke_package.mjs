@@ -17,7 +17,7 @@ const env = { HOME: path.join(root, "home"), PATH: process.env.PATH, REPOSPACE_S
 const run = async (...args) => (await exec(cli, args, { cwd, env, timeout: 20_000 })).stdout;
 const bridge = async (action, ...args) => JSON.parse(await run("bridge", action, "--project-root", project, ...args));
 
-async function checkStudio(noSecrets) {
+async function checkStudio(noSecrets, expectedVersion) {
   const args = ["--port", "0", "--no-open"];
   if (noSecrets) args.push("--no-secrets");
   else args.push("--env-file", path.join(env.HOME, "private.env"));
@@ -34,6 +34,7 @@ async function checkStudio(noSecrets) {
       assert.equal(html.status, 200);
       assert.match(await html.text(), /<title>RepoSpace/);
       const session = await (await fetch(url + "/api/session")).json();
+      assert.equal(session.version, expectedVersion, "Studio version must match the installed package");
       assert.equal(session.defaultProjectRoot, undefined);
       const endpoint = url + "/api/projects";
       assert.equal((await fetch(endpoint)).status, 401);
@@ -102,8 +103,8 @@ try {
   await fs.chmod(file, 0o644);
   await assert.rejects(run("studio", "--env-file", file, "--no-open"), { code: 1, stderr: /--env-file/ });
   await fs.chmod(file, 0o600);
-  await checkStudio(true);
-  await checkStudio(false);
+  await checkStudio(true, packed.version);
+  await checkStudio(false, packed.version);
   await assert.rejects(run("bridge", "start"), { code: 1, stderr: /--project-root/ });
   const start = await bridge("start", "--port", "0");
   try {
