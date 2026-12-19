@@ -12,7 +12,6 @@ import { startStudioServer } from "../src/studio/studioServer.js";
 import { testConfig } from "./helpers.js";
 
 it("runs an approved edit and cancels a pending edit through Studio, HTTP MCP and an ACP subprocess", async () => {
-  execFileSync(process.execPath, [path.join(REPO_ROOT, "node_modules/typescript/bin/tsc"), "-p", REPO_ROOT]);
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "repospace-managed-")));
   const fixture = path.join(REPO_ROOT, "test/fixtureHandoffAgent.mjs");
   const studio = await startStudioServer({ port: 0, defaultProjectRoot: root });
@@ -128,7 +127,6 @@ it("runs an approved edit and cancels a pending edit through Studio, HTTP MCP an
 
 it("exits managed handoff runtime cleanly on SIGTERM without waiting for SIGKILL", async () => {
   if (process.platform === "win32") return;
-  execFileSync(process.execPath, [path.join(REPO_ROOT, "node_modules/typescript/bin/tsc"), "-p", REPO_ROOT]);
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "repospace-sigterm-")));
   const configPath = path.join(root, "runtime.config.json");
   const fixture = path.join(REPO_ROOT, "test/fixtureHandoffAgent.mjs");

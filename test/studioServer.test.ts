@@ -1,11 +1,11 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import {
   REPO_ROOT,
@@ -37,12 +37,6 @@ import { privateFixture } from "./helpers.js";
 let studio: RunningStudioServer | undefined;
 const tempDirs: string[] = [];
 const activeBridgeRoots: string[] = [];
-
-beforeAll(() => {
-  // Always compile current src/ once so spawned dist/index.js reflects source under test.
-  const tscBin = path.join(REPO_ROOT, "node_modules", "typescript", "bin", "tsc");
-  execFileSync(process.execPath, [tscBin, "-p", "tsconfig.json"], { cwd: REPO_ROOT, stdio: "inherit" });
-});
 
 afterEach(async () => {
   vi.unstubAllEnvs();

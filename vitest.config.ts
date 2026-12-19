@@ -7,6 +7,7 @@ import { defineConfig } from "vitest/config";
 // "cloudflare:test" and fails under the default Node pool used here.
 export default defineConfig({
   test: {
+    globalSetup: "./test/buildRuntime.ts",
     include: ["test/**/*.test.ts"],
     exclude: ["relay/**", "node_modules/**"]
   }
