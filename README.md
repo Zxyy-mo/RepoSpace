@@ -4,7 +4,7 @@
 
 **A scoped, read-only-by-default local MCP server for code search.** Let local MCP clients or web AI (Gemini, ChatGPT) search and read specific local folders — including uncommitted changes you just saved — with no general-purpose host shell, no desktop GUI control, and an optional offline Docker sandbox.
 
-- **Focused by design**: Instead of a global remote-control suite, each project runs in its own isolated server with its own port, credential, and permission tier. On first run you can verify live reads, secret-path denial, and instant stop.
+- **Try it now:** Run `npx repospace@0.5.0` in a trusted empty folder, then click **Try Sample Project**. No clone or build required.
 - **[Beginner guide (简体中文)](docs/getting-started.zh-CN.md)** · **[Agent-assisted setup (AGENT_SETUP.md)](docs/AGENT_SETUP.md)** · **[Quick start](#quick-start)** · **[Architecture](#architecture)** · **[Security boundaries](#what-leaves-your-machine)**
 
 ![A web AI asks where the app starts. RepoSpace checks access locally, returns allowed code and blocks .env.](docs/assets/repospace-en.svg)
@@ -47,21 +47,23 @@
 
 Requires Node.js **22.18+ (22.x), 24.x, or 26.x** and npm.
 
-### Option A · Launch from source (recommended today)
+### Start Studio with npx
 
-Clone or download this repository, then run from the RepoSpace root:
+Open a terminal in a trusted empty folder and run the [published npm package](https://www.npmjs.com/package/repospace/v/0.5.0):
 
 ```bash
-npm run up
+npx repospace@0.5.0
 ```
 
-The first launch installs dependencies, builds the backend and Studio UI, and opens local Studio (default `http://127.0.0.1:8766`). Keep the one-time sign-in link and Access Token private to your own machine.
+Keep the terminal open. Studio opens in your browser (default `http://127.0.0.1:8766`). No folder is shared until you select one. Keep the one-time sign-in link and Access Token private.
 
-> **Prebuilt `npx repospace` CLI ready for npm**: The repository ships a standalone runtime CLI entrypoint (`bin/repospace.mjs`), read-only `doctor` diagnostics, hardened CLI defaults, and prebuilt `npm pack` packaging. Once published to npm, you can launch a pinned version directly via `npx repospace@<version>` from a trusted empty directory without cloning or compiling.
+- **Check your setup without starting Studio:** `npx repospace@0.5.0 doctor --json`
+- **If your registry mirror can't find this version:** `npx --registry=https://registry.npmjs.org/ repospace@0.5.0`
+- **Run from source:** Clone or download this repository and run `npm run up` at its root. The first launch installs dependencies and builds Studio. Use the source checkout to deploy Worker Relay.
 
-### Option B · Safe Agent-assisted preflight (zero secrets in chat)
+### Optional: Ask an agent to check your setup
 
-Give this prompt to Claude Code, Codex, or Gemini CLI. It follows [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md) to run read-only checks only — no `curl | bash`, no reading tokens or private state files:
+From a checkout of this repository, give this prompt to Claude Code, Codex, or Gemini CLI. It follows [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md) to run read-only checks only — no `curl | bash`, no reading tokens or private state files:
 
 ```text
 Read docs/AGENT_SETUP.md and follow its safety rules to verify Node.js and RepoSpace readiness on this machine. Do not read any token or state files, do not print secrets, and do not modify client configs automatically; report the exact command I should run in my own terminal.
@@ -83,17 +85,17 @@ After verifying two reads + `.env` denial on the isolated sample, try this promp
 <details>
 <summary>Other launch options, hardened CLI defaults and Worker Relay deployment</summary>
 
-- **Platform launchers**: Run `sh start.sh` on macOS/Linux, or double-click `start.cmd` / run `.\start.ps1` on Windows. Custom port without auto-opening browser: `npm run up -- --port 8768 --no-open`.
-- **Read-only diagnostics & secret-free Studio output** (`--no-secrets` suppresses terminal credentials and disables auto sign-in when paired with `--no-open`; when passing `--env-file` through `npx`, use `npx -- repospace@<version> studio --env-file <path>` so outer Node does not intercept `--env-file`):
+- **Platform launchers (source checkout)**: Run `sh start.sh` on macOS/Linux, or double-click `start.cmd` / run `.\start.ps1` on Windows. Custom port without auto-opening browser: `npm run up -- --port 8768 --no-open`.
+- **Read-only diagnostics & secret-free Studio output** (`--no-secrets` suppresses terminal credentials and disables auto sign-in when paired with `--no-open`; when passing `--env-file` through `npx`, use `npx -- repospace@0.5.0 studio --env-file <path>` so outer Node does not intercept `--env-file`):
   ```bash
-  node bin/repospace.mjs doctor --json
-  node bin/repospace.mjs studio --port 8766 --no-open --no-secrets
+  npx repospace@0.5.0 doctor --json
+  npx repospace@0.5.0 studio --port 8766 --no-open --no-secrets
   ```
 - **Hardened CLI management** (requires explicit `--project-root`, defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, rejects unknown flags; `start`/`status`/`rotate` default to redacted `token: "REDACTED"`, print plaintext only with `--show-token`, and treat `--redact` and `--show-token` as mutually exclusive; transient `_npx` paths disable `stdio` export and recommend hosted HTTP or a global install):
   ```bash
-  node bin/repospace.mjs bridge start --project-root /path/to/project
-  node bin/repospace.mjs bridge status --project-root /path/to/project
-  node bin/repospace.mjs bridge stop --project-root /path/to/project
+  npx repospace@0.5.0 bridge start --project-root /path/to/project
+  npx repospace@0.5.0 bridge status --project-root /path/to/project
+  npx repospace@0.5.0 bridge stop --project-root /path/to/project
   ```
 - **Stable public URL (Worker Relay)**: Deploy from the source repository with `npm run relay:deploy` per [docs/13-worker-relay.md](docs/13-worker-relay.md). The local runner connects outbound to your Worker with no inbound port on your machine. See also [Linux deployment](docs/11-linux-server-tunnel.md).
 

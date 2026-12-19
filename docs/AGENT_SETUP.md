@@ -19,7 +19,7 @@
    - Writing or modifying any local MCP client configuration file (`~/.codex/config.toml`, `~/.claude.json`, Cursor MCP config, etc.).
    - Installing any third-party browser extension (e.g. MCP-SuperAssistant).
    - Enabling any public tunnel / Cloudflare Worker Relay, or upgrading permissions beyond `read-only-strict`.
-4. **Stay within the pinned source.** Run inside an explicit trusted directory (or a pinned exact npm version after release — never run untrusted local shadows).
+4. **Stay within the pinned source.** Use a verified source checkout or run the exact npm version below from a trusted empty directory. Never run untrusted local shadows.
 
 ---
 
@@ -32,14 +32,14 @@ node -v
 npm -v
 ```
 
-If the user is in a cloned RepoSpace repository (or has an exact pinned `repospace` package installed), run the read-only health check:
+Choose one read-only health check. The npm command can download the package if it is not cached:
 
 ```bash
 # From a cloned RepoSpace repository (after build):
 node bin/repospace.mjs doctor --json
 
-# Or with an installed/pinned npm package (once published to npm with exact version):
-npx --yes repospace@<exact-version> doctor --json
+# Or from a trusted empty directory:
+npx --yes repospace@0.5.0 doctor --json
 ```
 
 Report back ONLY the allowlisted status fields from `doctor --json` (Node compatibility, prebuilt assets readiness, Windows native binding status if applicable, and optional `docker` / `cloudflared` presence).
@@ -68,11 +68,14 @@ Do **not** run `npm run up` inside an agent shell if its stdout will be captured
 To verify that Studio starts cleanly on loopback without exposing login tickets or tokens to your context:
 
 ```bash
-# Starts Studio bound strictly to 127.0.0.1 with ZERO tickets/tokens printed to stdout:
+# From a trusted empty directory:
+npx --yes repospace@0.5.0 studio --port 8766 --no-open --no-secrets
+
+# Or from the built source checkout:
 node bin/repospace.mjs studio --port 8766 --no-open --no-secrets
 ```
 
-Or for a safe, redacted CLI check against an **explicitly approved isolated directory** (defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, and `token: "REDACTED"`):
+Alternatively, from a built source checkout, run a redacted CLI check against an **explicitly approved isolated directory** (defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, and `token: "REDACTED"`):
 
 ```bash
 node bin/repospace.mjs bridge start --project-root /path/to/approved-sample
@@ -92,11 +95,11 @@ Give the user the exact command to run in **their own terminal** (outside the AI
 # From a cloned RepoSpace repository:
 npm run up
 
-# Or from an installed/pinned npm package (once published):
-npx repospace@<exact-version>
+# Or from a trusted empty directory:
+npx repospace@0.5.0
 
 # If passing --env-file via npx, include `--` so outer Node/npx does not intercept --env-file:
-npx -- repospace@<exact-version> studio --env-file /path/to/private-studio.env
+npx -- repospace@0.5.0 studio --env-file /path/to/private-studio.env
 ```
 
 > Note: When running from a transient `_npx` cache path, Studio disables `stdio` export and recommends hosted Streamable HTTP mode (or a stable global install). Worker Relay deployment (`npm run relay:deploy`) requires the source repository.

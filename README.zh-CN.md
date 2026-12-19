@@ -4,7 +4,7 @@
 
 **按项目隔离、默认极致只读的本地代码 MCP 服务器。** 代码刚保存、还没提交，就能让本地 MCP 客户端或网页版 Gemini / ChatGPT 按需搜索并读取你明确授权的本地目录——不开放通用宿主机 Shell，不碰桌面 GUI，按需启用默认断网的 Docker 副本验证。
 
-- **为什么做窄**：不追求大而全的远程控机或全局权限。每个项目独立进程、独立端口、独立凭据，首次验证就能实测“读到刚保存的改动 + 拒绝越界/敏感路径 + 一键停服”。
+- **立即试用**：在可信的空目录运行 `npx repospace@0.5.0`，然后点 **试用示例项目**。不用下载源码或本地编译。
 - **[零基础图文入门](docs/getting-started.zh-CN.md)** · **[让 AI 协助安全预检（AGENT_SETUP.md）](docs/AGENT_SETUP.md)** · **[快速开始](#快速开始)** · **[系统架构](#系统架构)** · **[安全边界](#哪些数据会离开本机)**
 
 ![网页 AI 询问项目入口。RepoSpace 在本机检查权限，返回允许读取的代码，拦截 .env。](docs/assets/repospace-zh.svg)
@@ -47,21 +47,23 @@
 
 需要 Node.js **22.18+（22.x）、24.x 或 26.x** 和 npm。
 
-### 方式 A · 从源码启动（当前推荐）
+### 用 npx 启动 Studio
 
-下载或克隆本仓库后，在 RepoSpace 根目录运行：
+在可信的空目录打开终端，运行[已发布的 npm 包](https://www.npmjs.com/package/repospace/v/0.5.0)：
 
 ```bash
-npm run up
+npx repospace@0.5.0
 ```
 
-首次启动会自动安装依赖、构建前后端并打开本机 Studio（默认 `http://127.0.0.1:8766`）。终端里的一次性登录链接和 Access Token **仅供本机使用，切勿贴给 AI 或发到截图里**。
+保持终端开启，浏览器会自动打开本机 Studio（默认 `http://127.0.0.1:8766`）。首次启动不会自动共享任何目录。终端里的一次性登录链接和 Access Token **仅供本机使用，切勿贴给 AI 或发到截图里**。
 
-> **即将支持 `npx repospace` 纯运行态启动**：仓库已内置纯运行态 CLI 入口（`bin/repospace.mjs`、`doctor` 预检、安全默认值与 `npm pack` 预构建打包）。待正式发布至 npm 后，可在可信空目录直接运行确切版本 `npx repospace@<version>` 启动，无需克隆源码或本地编译。
+- **只检查环境，不启动 Studio**：`npx repospace@0.5.0 doctor --json`
+- **镜像源找不到这个版本**：用 `npx --registry=https://registry.npmjs.org/ repospace@0.5.0` 临时指定官方源。
+- **从源码启动**：下载或克隆本仓库，在根目录运行 `npm run up`。首次启动会安装依赖并构建 Studio。部署 Worker Relay 需要使用源码仓库。
 
-### 方式 B · 让手头的 AI 帮你安全预检（不触碰密钥）
+### 可选：让 AI 帮你安全预检
 
-可以把下面这句话发给 Claude Code / Codex / Gemini CLI，它会按 [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md) **只做环境预检与脱敏引导**，绝不执行 `curl | bash`，也不读取任何令牌或私有状态文件：
+如果已下载源码，可以在仓库目录把下面这句话发给 Claude Code / Codex / Gemini CLI，让它按 [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md) **只做环境预检与脱敏引导**，不执行 `curl | bash`，也不读取任何令牌或私有状态文件：
 
 ```text
 请先阅读 docs/AGENT_SETUP.md，按其中的安全约束检查当前机器的 Node.js 与 RepoSpace 运行环境，但不要读取任何令牌文件、不要打印密钥、不要自动修改客户端配置；预检完成后告诉我该在我自己的终端运行哪条启动命令。
@@ -83,17 +85,17 @@ npm run up
 <details>
 <summary>其他启动方式、命令行安全默认与中继部署</summary>
 
-- **平台启动脚本**：macOS / Linux 运行 `sh start.sh`；Windows 双击 `start.cmd` 或运行 `.\start.ps1`。指定端口且不自动开浏览器：`npm run up -- --port 8768 --no-open`。
-- **只读预检与无密钥启动**（`--no-secrets` 会隐藏终端凭据，与 `--no-open` 同用时无自动登录，适合自检；通过 `npx` 传 `--env-file` 时请用 `npx -- repospace@<version> studio --env-file <path>`，防止外层 Node 抢先解析 `--env-file`）：
+- **源码仓库中的启动脚本**：macOS / Linux 运行 `sh start.sh`；Windows 双击 `start.cmd` 或运行 `.\start.ps1`。指定端口且不自动开浏览器：`npm run up -- --port 8768 --no-open`。
+- **只读预检与无密钥启动**（`--no-secrets` 会隐藏终端凭据，与 `--no-open` 同用时无自动登录，适合自检；通过 `npx` 传 `--env-file` 时请用 `npx -- repospace@0.5.0 studio --env-file <path>`，防止外层 Node 抢先解析 `--env-file`）：
   ```bash
-  node bin/repospace.mjs doctor --json
-  node bin/repospace.mjs studio --port 8766 --no-open --no-secrets
+  npx repospace@0.5.0 doctor --json
+  npx repospace@0.5.0 studio --port 8766 --no-open --no-secrets
   ```
 - **命令行管理项目**（强制显式 `--project-root`，默认 `read-only-strict`、仅回环 `127.0.0.1`、`--tunnel none`、拒绝未知参数；`start`/`status`/`rotate` 默认脱敏输出 `token: "REDACTED"`，仅显式传 `--show-token` 才显示明文且与 `--redact` 互斥；在 `_npx` 临时缓存路径运行时会禁用 `stdio` 导出并推荐托管 HTTP 或全局安装）：
   ```bash
-  node bin/repospace.mjs bridge start --project-root /path/to/project
-  node bin/repospace.mjs bridge status --project-root /path/to/project
-  node bin/repospace.mjs bridge stop --project-root /path/to/project
+  npx repospace@0.5.0 bridge start --project-root /path/to/project
+  npx repospace@0.5.0 bridge status --project-root /path/to/project
+  npx repospace@0.5.0 bridge stop --project-root /path/to/project
   ```
 - **固定公网地址（Worker Relay）**：需在源码仓库按 [Worker Relay 指南](docs/13-worker-relay.md) 运行 `npm run relay:deploy`。本地 Runner 主动出站连 Worker，无需本机入站端口。另见 [Linux 部署](docs/11-linux-server-tunnel.md)。
 
@@ -139,7 +141,7 @@ npm run up
 
 [查看大图](docs/assets/architecture-zh.svg) · [跟踪一次文件读取](docs/architecture.zh-CN.md#一次文件读取如何完成) · [Excalidraw 源文件](docs/assets/architecture-zh.excalidraw)
 
-## 哪些数据会离开本机？（坦诚的安全边界）
+## 哪些数据会离开本机？
 
 RepoSpace 追求的是**可验证的最小授权边界**，而不是夸大宣传“代码绝对不出本机”：
 

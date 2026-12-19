@@ -14,30 +14,29 @@
 
 > 练习时只选下面的示例文件夹。即使项目只在本机监听，Gemini 仍会收到工具返回的内容。不要选整个桌面、用户主目录或存放密钥的文件夹。
 
-## 1. 下载程序，准备一份练习文件
+## 1. 安装 Node.js，准备一个空文件夹
 
 1. 打开 [Node.js 下载页](https://nodejs.org/zh-cn/download)，选 **24.x LTS** 和你的操作系统。Windows 下载 `.msi`，macOS 下载 `.pkg`，双击安装。已有 Node.js 22.18 及以上的 22.x、24.x 或 26.x 可以跳过。
-2. 在本项目的 GitHub 首页点绿色 **Code → Download ZIP**。下载后先解压，打开能同时看到 `package.json`、`start.cmd`、`start.sh` 的那一层。下文称它为**程序目录**。
-3. **准备练习目录（推荐直接用 Studio 一键创建）。** 第 3 步打开 Studio 后，欢迎页提供 **「试用示例项目」** 按钮，会自动把 [note.txt](../examples/first-project/note.txt) 复制到你用户目录下的独立隔离副本（`~/.repospace/samples/first-project-*`）并自动填入向导，无需手动复制。若想手动准备，请把 `examples/first-project` 复制到普通本地目录（Windows 建议如 `C:\repospace-demo`，避开 OneDrive 同步桌面或网络盘，以免触发系统重解析点拦截）。
-
-打开练习目录里的 `note.txt`，内容应为下面这行：
-
-```text
-周六下午三点，去海棠书店取书。
-```
+2. 新建一个空文件夹用来启动 Studio。不需要下载源码，练习文件会在第 3 步由 Studio 创建。
 
 ## 2. 启动管理页面 Studio
 
-回到**程序目录**，按你的系统选一行操作。
+在刚建的空文件夹里打开终端：
 
 | 系统 | 操作 |
 | --- | --- |
-| Windows | 双击 `start.cmd`。如果系统隐藏了扩展名，选类型为「Windows 命令脚本」的 `start`。 |
-| macOS | 按 ⌘ + 空格，搜索并打开「终端」。输入 `cd`，按一下空格，把**程序目录**拖入终端，按回车。再输入 `npm run up`，按回车。 |
+| Windows | 在文件资源管理器里打开空文件夹，点击地址栏，输入 `cmd`，按回车。 |
+| macOS | 按 ⌘ + 空格，搜索并打开「终端」。输入 `cd`，按一下空格，把空文件夹拖入终端，按回车。 |
 
-后面如果需要「在程序目录运行命令」，Windows 可以在文件资源管理器里打开程序目录，点击地址栏，输入 `cmd` 后按回车。Mac 沿用上面的拖入目录方法。
+运行下面这条命令。如果首次运行时询问是否安装，确认包名和版本是 `repospace@0.5.0`，再输入 `y` 并按回车。
 
-首次运行会联网安装依赖、构建页面。**保留这个窗口**，下文叫它「窗口 A」。看到 `Local URL (auto sign-in)` 后，浏览器通常会自动打开 Studio。
+```bash
+npx repospace@0.5.0
+```
+
+**保留这个窗口**，下文叫它「窗口 A」。看到 `Local URL (auto sign-in)` 后，浏览器通常会自动打开 Studio。
+
+> **从源码启动或部署 Worker Relay**：在 GitHub 首页点 **Code → Download ZIP**，解压后找到同时包含 `package.json`、`start.cmd`、`start.sh` 的**程序目录**。按上表的方法在该目录打开终端，用 `npm run up` 代替上面的命令，或在 Windows 双击 `start.cmd`。如果已经用 npx 启动了 Studio，不要再启动一次。
 
 **如果页面没打开**，把窗口 A 中 `Local URL (auto sign-in)` 后面的完整链接复制到浏览器。它只能使用一次，5 分钟内有效。若链接失效，打开同一窗口的 `Direct URL`，将这次启动打印的 `Access Token` 粘到「本地访问 Token」。这些信息只在本机使用，不要发给 AI 或贴到截图里。
 
@@ -48,7 +47,13 @@
 首次打开 Studio 时，项目列表为空（仅在命令行显式传入 `--project-root` 时才会预登记目录）。
 
 - **最快方式**：直接点欢迎页的 **试用示例项目**，Studio 会自动把示例 `note.txt` 复制到 `~/.repospace/samples/first-project-*` 并打开向导、预填目录。
-- **手动添加**：或在左侧 **我的项目** 旁点 **＋**（添加映射项目）。
+- **手动添加**：另建一个练习文件夹，把下面的内容保存为 `note.txt`。在左侧 **我的项目** 旁点 **＋**（添加映射项目）。
+
+打开练习目录里的 [note.txt](../examples/first-project/note.txt)，示例内容应为：
+
+```text
+周六下午三点，去海棠书店取书。
+```
 
 ![Studio 左侧的“我的项目”一行，最右边是添加按钮](assets/guide/add-project.png)
 
@@ -134,8 +139,9 @@ http://localhost:3006/mcp
 | 看到的情况 | 先试这一步 |
 | --- | --- |
 | 找不到 `node`、`npm` 或 `npx` | 安装 Node.js 后关闭并重开终端。分别运行 `node -v` 和 `npm -v`，确认两条都有版本号。 |
-| 找不到 `package.json` | 回到解压后的程序目录。不要在练习目录运行 `npm run up`。 |
-| Studio 提示端口已占用 | 在程序目录运行 `npm run up -- --port 8768`，使用新窗口打印的登录链接。 |
+| 镜像源找不到版本，出现 `E404` 或 `ETARGET` | 运行 `npx --registry=https://registry.npmjs.org/ repospace@0.5.0`，只为这一次启动指定 npm 官方源。 |
+| 找不到 `package.json` | 只有源码方式需要在解压后的程序目录运行 `npm run up`。用 npx 启动不需要这个文件。 |
+| Studio 提示端口已占用 | 在空文件夹里运行 `npx repospace@0.5.0 --port 8768`，使用新窗口打印的登录链接。 |
 | 扩展一直显示 Disconnected | 确认窗口 B 还在运行，选的是 Streamable HTTP，地址以 `/mcp` 结尾。若找不到配置文件，先点「一键写入配置文件」，再重新复制 2B。 |
 | 连上了，但没有读取工具 | 检查 Studio 选中的是哪个项目，确认服务运行中。重新导出配置，重启窗口 B 的代理，在扩展里断开再连接。 |
 | 有工具，但 Gemini 说无法读取本机文件 | 新对话里重新附上 **MCP Instructions**，检查 `read_file` 已勾选。用 DevMode 时检查是否用 `@` 选中了练习项目。 |
