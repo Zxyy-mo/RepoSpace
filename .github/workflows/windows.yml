@@ -1,0 +1,39 @@
+name: Windows CLI
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      published:
+        description: Run against the version on npm
+        type: boolean
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        account: [builtin, standard, admin, unicode]
+    env:
+      PUBLISHED: ${{ github.event_name == 'release' || inputs.published == true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - if: env.PUBLISHED != 'true'
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm ci --prefix studio --ignore-scripts --no-audit
+          npm pack
+      - run: ./scripts/windows_accounts.ps1 -Account ${{ matrix.account }} -Published:($env:PUBLISHED -eq 'true')
