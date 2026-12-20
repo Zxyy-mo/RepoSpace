@@ -61,12 +61,12 @@ async function checkStudio(shell) {
   const [exe, args, config] = command(shell, []);
   const child = spawn(exe, args, { ...config, stdio: ["ignore", "pipe", "inherit"] });
   const closed = once(child, "close");
-  let output = "";
+  let output = "", url;
   try {
     for await (const chunk of child.stdout) {
       output += chunk;
       if (!output.includes("Press Ctrl+C")) continue;
-      const url = output.match(/Direct URL\s*: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+      url = output.match(/Direct URL\s*: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
       const token = output.match(/Access Token\s*: (\S+)/)?.[1];
       assert.ok(url && token);
       const html = await fetch(url);
@@ -89,8 +89,15 @@ async function checkStudio(shell) {
     }
     throw new Error("Studio exited before readiness");
   } finally {
-    if (child.exitCode === null) await exec("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"]);
+    // taskkill can return 255 when a descendant exits during enumeration.
+    // Check the shell and the Studio listener independently.
+    if (child.exitCode === null) {
+      await exec("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { timeout: 10_000 })
+        .catch(error => { if (error.code !== 255 || !url) throw error; });
+    }
     await closed;
+    if (url) await assert.rejects(fetch(url, { signal: AbortSignal.timeout(3000) }),
+      error => error.cause?.code === "ECONNREFUSED");
   }
 }
 
@@ -120,6 +127,15 @@ for (const shell of ["cmd", "powershell"]) {
     }
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     assert.equal((await bridge("status")).running, false);
+    if (location.length && shell === "cmd") {
+      const file = path.join(custom, "bridge-state.json");
+      const stale = JSON.parse(await fs.readFile(file, "utf8"));
+      stale.runtime.pid = process.pid;
+      await fs.writeFile(file, JSON.stringify(stale));
+      assert.equal((await bridge("status")).running, false);
+      const result = await bridge("stop");
+      assert.equal(result.stopped[0].skippedReason, "unverified-process");
+    }
     console.log(shell, location.length ? "custom" : "default", "start, status, stop and process exit passed");
   }
 }
@@ -130,8 +146,18 @@ const junction = path.join(cwd, "junction");
 await fs.mkdir(unsafe);
 await fs.symlink(unsafe, junction, "junction");
 await exec("icacls.exe", [unsafe, "/grant", "*S-1-1-0:(OI)(CI)M"]);
-for (const dir of [unsafe, junction]) {
+const rejected = [unsafe, junction];
+if (foreignFile) {
+  // Grant the local RID 500 user read access on a disposable directory.
+  // LA must not be treated as trusted when a standard user runs Bridge.
+  const otherAdmin = path.join(cwd, "other-admin");
+  await fs.mkdir(otherAdmin);
+  const adminSid = expectedSid.replace(/-\d+$/, "-500");
+  await exec("icacls.exe", [otherAdmin, "/grant", "*" + adminSid + ":R"]);
+  rejected.push(otherAdmin);
+}
+for (const dir of rejected) {
   await assert.rejects(exec(...command("cmd", ["bridge", "start", "--project-root", path.join(cwd, "项目 with spaces"),
-    "--port", "0", "--state-dir", dir])), { stderr: dir === unsafe ? /ACL grants access/ : /reparse point/ });
+    "--port", "0", "--state-dir", dir])), { stderr: dir === junction ? /reparse point/ : /ACL grants access/ });
 }
 console.log("Rejected Everyone-writable state and junction");
