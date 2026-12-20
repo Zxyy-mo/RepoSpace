@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import { windowsKoffi } from "./windowsKoffi.js";
@@ -17,13 +16,34 @@ function bindings() {
   const driveType = kernel.func("uint32 __stdcall GetDriveTypeW(str16)");
   const mkdir = kernel.func("int __stdcall CreateDirectoryW(str16, void *)");
   const free = kernel.func("void * __stdcall LocalFree(void *)");
-  const security = adv.func("uint32 __stdcall GetSecurityInfo(intptr_t, int, uint32, void *, void *, void *, void *, _Out_ void **)");
-  const toString = adv.func("int __stdcall ConvertSecurityDescriptorToStringSecurityDescriptorW(void *, uint32, uint32, _Out_ void **, void *)");
+  const security = adv.func("uint32 __stdcall GetSecurityInfo(intptr_t, int, uint32, _Out_ void **, void *, _Out_ void **, void *, _Out_ void **)");
+  const validAcl = adv.func("int __stdcall IsValidAcl(void *)");
+  const getAce = adv.func("int __stdcall GetAce(void *, uint32, _Out_ void **)");
+  const validSid = adv.func("int __stdcall IsValidSid(void *)");
+  const stringify = adv.func("int __stdcall ConvertSidToStringSidW(void *, _Out_ void **)");
+  const tokenInfo = adv.func("int __stdcall GetTokenInformation(intptr_t, int, void *, uint32, _Out_ uint32 *)");
   const fromString = adv.func("int __stdcall ConvertStringSecurityDescriptorToSecurityDescriptorW(str16, uint32, _Out_ void **, void *)");
-  const sid = execFileSync(path.join(process.env.SystemRoot!, "System32", "whoami.exe"), ["/user", "/fo", "csv", "/nh"],
-    { windowsHide: true, timeout: 5000, encoding: "utf8" }).match(/"(S-1-[\d-]+)"\s*$/)?.[1];
-  if (!sid) throw new Error("Cannot determine the Windows service user SID");
-  const trusted = new Set([sid, "BA", "SY", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"]);
+
+  // Convert individual binary SIDs, never the descriptor (which substitutes
+  // machine/domain-relative aliases such as LA even for the process user).
+  function sidString(pointer: bigint | null): string {
+    const text = [null];
+    if (!pointer || !validSid(pointer) || !stringify(pointer, text) || !text[0]) {
+      throw new Error("Invalid Windows SID");
+    }
+    try { return ffi.decode.string16(text[0]); }
+    finally { free(text[0]); }
+  }
+
+  // GetCurrentProcessToken() pseudo-handle, TokenUser. TOKEN_USER starts
+  // with a PSID and the maximum binary SID is 68 bytes.
+  const user = Buffer.alloc(128);
+  if (!tokenInfo(-4, 1, user, user.length, [0])) throw new Error("Cannot determine the Windows service user SID");
+  const sid = sidString(ffi.decode(user, "void *"));
+  const trusted = new Set([
+    sid, "S-1-5-32-544", "S-1-5-18", // Administrators and SYSTEM
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" // TrustedInstaller
+  ]);
   const sd = [null];
   if (!fromString(`D:P(A;OICI;FA;;;${sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`, 1, sd, null)) {
     throw new Error("Cannot construct a private directory ACL");
@@ -32,7 +52,7 @@ function bindings() {
   const attributes = Buffer.alloc(ffi.sizeof(sa));
   ffi.encode(attributes, sa, { length: attributes.length, descriptor: sd[0], inherit: 0 });
   // One immutable descriptor per process, shared by all newly created directories.
-  return { ffi, open, close, info, error, driveType, mkdir, free, security, toString, trusted, attributes };
+  return { ffi, open, close, info, error, driveType, mkdir, free, security, validAcl, getAce, sidString, trusted, attributes };
 }
 
 let api: ReturnType<typeof bindings> | undefined;
@@ -40,28 +60,37 @@ function win() { return api ??= bindings(); }
 
 function checkAcl(handle: number | bigint, privateLeaf: boolean): void {
   const w = win();
-  const sd = [null], text = [null];
-  if (w.security(handle, 1, 5, null, null, null, null, sd)) throw new Error("Cannot read Windows owner/DACL");
+  const sd = [null], owner = [null], acl = [null];
+  // SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION.
+  // Owner, DACL and ACE pointers all borrow the returned descriptor.
+  if (w.security(handle, 1, 5, owner, null, acl, null, sd)) throw new Error("Cannot read Windows owner/DACL");
   try {
-    if (!w.toString(sd[0], 1, 5, text, null)) throw new Error("Invalid Windows security descriptor");
-    const sddl = w.ffi.decode.string16(text[0]);
-    const parts = /^O:(.+?)D:([A-Z]*)(.*)$/.exec(sddl);
-    if (!parts || !w.trusted.has(parts[1]) || parts[2].includes("NO_ACCESS_CONTROL")) throw new Error("Unsafe Windows state owner/DACL");
-    const aces = parts[3].match(/\([^()]*\)/g) ?? [];
-    if (!aces.length || aces.join("") !== parts[3]) throw new Error("Unsupported Windows state DACL");
-    for (const ace of aces) {
-      const [type, flags, rights, , , trustee] = ace.slice(1, -1).split(";");
-      if (type === "D" || (type === "A" && w.trusted.has(trustee))) continue;
-      if (type !== "A") throw new Error("Unsupported Windows state ACE");
-      if (!privateLeaf && flags.includes("IO")) continue;
+    if (!w.trusted.has(w.sidString(owner[0])) || !acl[0] || !w.validAcl(acl[0])) {
+      throw new Error("Unsafe Windows state owner/DACL");
+    }
+    const count = w.ffi.decode(acl[0], 4, "uint16"); // ACL.AceCount
+    if (!count) throw new Error("Empty Windows state DACL");
+    for (let i = 0; i < count; i++) {
+      const ace: Array<bigint | null> = [null];
+      if (!w.getAce(acl[0], i, ace) || !ace[0]) throw new Error("Invalid Windows state ACE");
+      // Only ACCESS_ALLOWED_ACE and ACCESS_DENIED_ACE have this layout:
+      // ACE_HEADER, ACCESS_MASK, then the variable-length SID.
+      const header = Buffer.from(w.ffi.view(ace[0], 4));
+      const type = header[0], flags = header[1], size = header.readUInt16LE(2);
+      if ((type !== 0 && type !== 1) || size < 16) throw new Error("Unsupported Windows state ACE");
+      const body = Buffer.from(w.ffi.view(ace[0], size));
+      if (16 + 4 * body[9] > size) throw new Error("Truncated Windows state SID");
+      const trustee = w.sidString(ace[0] + 8n);
+      if (type === 1 || w.trusted.has(trustee)) continue;
+      if (!privateLeaf && (flags & 0x08)) continue; // INHERIT_ONLY_ACE
       // Ancestors may be listable and allow creation of siblings (e.g. C:\).
       // No other principal may replace a child, redirect this directory or change its ACL.
-      const harmless = /^(?:GR|GX|FR|FX|LC|RC)*$/.test(rights) ||
-        (/^0x[\da-f]+$/i.test(rights) && !(Number(rights) & ~0x1200af));
-      if (privateLeaf || !harmless) throw new Error("Windows state ACL grants access to another principal");
+      const harmless = 0x80000000 | 0x20000000 | 0x1200af; // GENERIC_READ, GENERIC_EXECUTE, file rights
+      if (privateLeaf || (body.readUInt32LE(4) & ~harmless)) {
+        throw new Error("Windows state ACL grants access to another principal");
+      }
     }
   } finally {
-    if (text[0]) w.free(text[0]);
     w.free(sd[0]);
   }
 }

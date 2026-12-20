@@ -19,6 +19,7 @@ import { isInside, renameWithWindowsRetry } from "../codexHandoff/privateState.j
 import { acquireProcessLock } from "../utils/processLock.js";
 import { ensureSafeDirectory, isMissingFile, openRegularFile, readBoundedFile } from "../utils/safeFile.js";
 import { projectServiceStatePath } from "../utils/serviceState.js";
+import { openWindowsStopTarget, windowsProcessCommand } from "../utils/windowsProcess.js";
 import { windowsDirectory } from "../utils/windowsFiles.js";
 import {
   DEFAULT_RELAY_ADMIN_TOKEN_ENV, DEFAULT_RELAY_PAIRING_SECRET_ENV, RelayAuthModeSchema, RelayConnectorStateSchema,
@@ -2705,12 +2706,17 @@ async function canonicalizePath(targetPath: string): Promise<string> {
 }
 
 function matchesConfigFlag(commandLine: string, candidatePath: string): boolean {
+  // On Windows spawn quotes the entire final argument, including --config=.
+  // A space inside a quoted path is not an argument boundary.
+  if (process.platform === "win32") {
+    const arg = `--config=${candidatePath}`;
+    return commandLine.endsWith(/[ \t]/.test(arg) ? ` "${arg}"` : ` ${arg}`);
+  }
   for (const prefix of [`--config=${candidatePath}`, `--config ${candidatePath}`]) {
     let index = commandLine.indexOf(prefix);
     while (index !== -1) {
       const afterChar = commandLine[index + prefix.length];
-      if (afterChar === undefined || /\s/.test(afterChar) ||
-        (process.platform === "win32" && afterChar === '"' && (index > 0 && commandLine[index - 1] === '"'))) {
+      if (afterChar === undefined || /\s/.test(afterChar)) {
         return true;
       }
       index = commandLine.indexOf(prefix, index + 1);
@@ -2743,15 +2749,7 @@ async function verifyStateOwnership(
 
 async function inspectProcessCommand(pid: number): Promise<string | undefined> {
   try {
-    if (process.platform === "win32") {
-      const { stdout } = await execFileAsync(
-        "powershell",
-        ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`],
-        { timeout: 2000 }
-      );
-      const line = stdout.trim();
-      return line || undefined;
-    }
+    if (process.platform === "win32") return windowsProcessCommand(pid);
     const { stdout } = await execFileAsync("ps", ["-ww", "-p", String(pid), "-o", "args="], { timeout: 2000 });
     const line = stdout.trim();
     return line || undefined;
@@ -2762,7 +2760,7 @@ async function inspectProcessCommand(pid: number): Promise<string | undefined> {
 
 type LegacyBridgeProcess = { kind: StoppedProcessRecord["kind"]; pid: number; command: string };
 
-// Win32_Process retains the quotes added by spawn for arguments containing spaces.
+// Windows retains the quotes added by spawn for arguments containing spaces.
 // These three arguments are fixed file paths, none ending in a directory separator.
 function runtimeCommand(entry: string, configPath: string): string {
   return [process.execPath, entry, `--config=${configPath}`]
@@ -2933,6 +2931,19 @@ async function stopVerifiedProcess(
   verify: () => Promise<boolean>,
   group = true
 ): Promise<Pick<StoppedProcessRecord, "stopped" | "exited" | "skippedReason">> {
+  if (process.platform === "win32") {
+    const target = openWindowsStopTarget(pid);
+    try {
+      if (!target || !await verify()) {
+        const exited = target?.exited() ?? !isProcessRunning(pid);
+        return { stopped: false, exited, ...(exited ? {} : { skippedReason: "unverified-process" }) };
+      }
+      const stopped = target.terminate();
+      return { stopped, exited: await waitUntilExited(() => !target.exited(), 3000) };
+    } finally {
+      target?.close();
+    }
+  }
   const identity = await processStartIdentity(pid);
   if (!await verify() || (identity && identity !== await processStartIdentity(pid))) {
     const exited = !isProcessRunning(pid);

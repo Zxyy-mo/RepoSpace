@@ -1,7 +1,7 @@
 {
   "name": "repospace",
   "description": "RepoSpace is an MCP server for local code search. Let Gemini and other AI clients read uncommitted changes with read-only access by default.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "homepage": "https://github.com/Zxyy-mo/RepoSpace",
   "repository": {
     "type": "git",
