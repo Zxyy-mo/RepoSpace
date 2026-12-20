@@ -12,7 +12,16 @@ const exec = promisify(execFile);
 const [version, expectedSid, foreignFile, tarball] = process.argv.slice(2);
 assert.equal(process.platform, "win32");
 assert.match(version, /^\d+\.\d+\.\d+$/);
-const home = await fs.realpath(os.homedir());
+// Start-Process -Credential loads the new profile but passes the runner's
+// environment. Use the actual logon token's profile for every child.
+const { homedir, username } = os.userInfo();
+const home = await fs.realpath(homedir);
+const local = path.join(home, "AppData", "Local");
+Object.assign(process.env, {
+  USERNAME: username, USERPROFILE: home, HOME: home, LOCALAPPDATA: local,
+  APPDATA: path.join(home, "AppData", "Roaming"), TEMP: path.join(local, "Temp"), TMP: path.join(local, "Temp")
+});
+console.log("Testing profile", home);
 const identity = (await exec("whoami.exe", ["/user", "/fo", "csv", "/nh"])).stdout;
 if (expectedSid) assert.equal(identity.match(/"(S-1-[\d-]+)"\s*$/)?.[1], expectedSid);
 if (foreignFile) {

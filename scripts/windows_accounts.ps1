@@ -11,9 +11,16 @@ Copy-Item scripts/smoke_windows.mjs $fixture
 $password = ConvertTo-SecureString ("Test!" + [guid]::NewGuid().ToString('N') + "9z") -AsPlainText -Force
 if ($Account -eq 'builtin') {
     $user = Get-LocalUser | Where-Object { $_.SID.Value -match '-500$' }
-    if ($user.Enabled) { throw 'Expected a disabled built-in test account' }
+    if ($user.SID -eq [Security.Principal.WindowsIdentity]::GetCurrent().User) {
+        $params = @("scripts/smoke_windows.mjs", $version, $user.SID.Value, "")
+        if (!$Published) { $params += (Resolve-Path "repospace-$version.tgz").Path }
+        node @params
+        if ($LASTEXITCODE -ne 0) { throw "Built-in Administrator smoke failed" }
+        return
+    }
+    $wasEnabled = $user.Enabled
     Set-LocalUser -InputObject $user -Password $password
-    Enable-LocalUser -InputObject $user
+    if (!$wasEnabled) { Enable-LocalUser -InputObject $user }
 } else {
     $name = @{ standard = 'rsuser'; admin = 'admin'; unicode = '测试用户' }[$Account]
     $user = New-LocalUser -Name $name -Password $password
@@ -41,6 +48,6 @@ try {
     Get-Content "$fixture\err"
     if ($proc.ExitCode -ne 0) { throw "Windows smoke failed for $Account ($($proc.ExitCode))" }
 } finally {
-    if ($Account -eq 'builtin') { Disable-LocalUser -InputObject $user }
-    else { Remove-LocalUser -InputObject $user }
+    if ($Account -ne 'builtin') { Remove-LocalUser -InputObject $user }
+    elseif (!$wasEnabled) { Disable-LocalUser -InputObject $user }
 }
