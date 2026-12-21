@@ -43,7 +43,7 @@
     "relay-runner": "node dist/cli/relayRunner.js"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.12.1",
+    "@agentclientprotocol/sdk": "2.15.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "koffi": "3.4.1",
     "micromatch": "4.0.8",
