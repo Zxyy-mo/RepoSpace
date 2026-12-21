@@ -44,7 +44,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.1",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "koffi": "3.4.1",
     "micromatch": "4.0.8",
     "ws": "8.23.1",
