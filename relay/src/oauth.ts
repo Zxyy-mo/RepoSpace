@@ -61,6 +61,33 @@ export function parseRelayOrigin(configured: string): string {
 }
 
 type RedirectOptions = { allowLoopback?: boolean; allowVertex?: boolean; explicitExactUris?: readonly string[] };
+const CHATGPT_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
+const CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+
+// The metadata URL and the callback are a pair. Devin has a separate DCR callback.
+export const METADATA_CLIENTS = [
+  { name: "ChatGPT", id: "https://chatgpt.com/oauth/client.json", redirect: CHATGPT_REDIRECT },
+  { name: "Claude", id: "https://claude.ai/oauth/mcp-oauth-client-metadata", redirect: CLAUDE_REDIRECT },
+  { name: "Devin", id: "https://api.devin.ai/mcp/oauth/client-metadata.json", redirect: "https://api.devin.ai/mcp/oauth/document-callback" }
+] as const;
+
+// This issuer advertises RFC 9207. Existing OpenAI clients may retain an older
+// callback-specific URL. Never accept arbitrary paths or query parameters.
+function isChatGPTRedirect(uri: string): boolean {
+  return uri === CHATGPT_REDIRECT || /^https:\/\/chatgpt\.com\/connector\/oauth\/[a-zA-Z0-9_-]{1,256}$/.test(uri);
+}
+// Restrict each dynamic registration to one provider. Static clients with
+// implicit Google callbacks must never inherit an additional provider.
+export function validateRegistrationRedirects(uris: string[], options: Pick<RedirectOptions, "allowLoopback" | "allowVertex">): boolean {
+  if (!uris.length) return false;
+  const first = uris[0];
+  if (first === CLAUDE_REDIRECT || first === "https://api.devin.ai/mcp/oauth/callback") {
+    return uris.every(uri => uri === first);
+  }
+  if (isChatGPTRedirect(first)) return uris.every(isChatGPTRedirect);
+  if (uris.some(uri => /^http:/i.test(uri)) && !uris.every(uri => /^http:/i.test(uri))) return false;
+  return uris.every(uri => validateRedirectUri(uri, options));
+}
 const GOOGLE_REDIRECT_HOSTS: ReadonlySet<string> = new Set([
   "oauth-redirect.googleusercontent.com",
   "oauth-redirect-sandbox.googleusercontent.com",
@@ -116,7 +143,7 @@ export function validateRedirectUri(rawUri: string, options: RedirectOptions = {
     GOOGLE_REDIRECT_HOSTS.has(uri.url.hostname) && /^\/(r|a)\/.+/.test(uri.path) && /^\/(r|a)\/.+/.test(uri.url.pathname);
 }
 
-export async function readBoundedText(request: Request, maxBytes = 16384): Promise<string> {
+export async function readBoundedText(request: Request | Response, maxBytes = 16384): Promise<string> {
   if (!request.body) return "";
   const reader = request.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -139,7 +166,7 @@ export async function readBoundedText(request: Request, maxBytes = 16384): Promi
   }
 }
 
-export async function readJsonObject(request: Request, allowEmpty = false): Promise<Record<string, unknown>> {
+export async function readJsonObject(request: Request | Response, allowEmpty = false): Promise<Record<string, unknown>> {
   const raw = await readBoundedText(request);
   if (allowEmpty && !raw) return {};
   try {
@@ -342,6 +369,7 @@ export function buildAuthorizationServerMetadata(origin: string, connectorId: st
     authorization_endpoint: `${issuer}/authorize`,
     token_endpoint: `${issuer}/token`,
     registration_endpoint: `${issuer}/register`,
+    client_id_metadata_document_supported: true,
     revocation_endpoint: `${issuer}/revoke`,
     jwks_uri: `${origin}/.well-known/jwks.json`,
     response_types_supported: ["code"],
@@ -450,6 +478,8 @@ ${error ? `<p role="alert" class="error">${escapeHtml(error)}</p>` : ""}
 <dt>Client</dt><dd>${escapeHtml(clientName ?? clientId)} <code>(${escapeHtml(clientId)})</code></dd>
 <dt>Redirect URI</dt><dd>${escapeHtml(redirectUri)}</dd>
 <dt>Scope</dt><dd>${escapeHtml(scope)}</dd></dl>
+<p>Only approve a connection you started. Check the connector and redirect URI.
+Clients can choose their display names. Approval grants access to this project's enabled tools.</p>
 <form action="${escapeHtml(action)}" method="post">
 <input type="hidden" name="request_id" value="${escapeHtml(requestId)}">
 <label for="password">Relay admin password</label>

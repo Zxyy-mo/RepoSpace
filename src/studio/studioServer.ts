@@ -27,11 +27,13 @@ import { detectLocalSystemProxy } from "../net/envProxy.js";
 import { discoverLocalAgents } from "../codexHandoff/agentDiscovery.js";
 import { listWorkerHeartbeats } from "../codexHandoff/workerHeartbeat.js";
 import {
+  ClientPresetSchema,
   DEFAULT_MCP_PORT,
   REPO_ROOT,
   commandExists,
   createRelayStaticOAuthClient,
   deleteRelayStaticOAuthClient,
+  discoverRunningCliBridgesInDefaultStateDir,
   ensureSafeStateDir,
   getBridgeStatus,
   getEnvTrustedRelayBaseUrl,
@@ -55,11 +57,13 @@ import {
   type MultiProjectSnippetEntry
 } from "../control/clientSnippets.js";
 import {
+  StudioAccessModeSchema,
   StudioProjectRegistry,
   defaultStudioRegistryPath,
   type StudioProjectRecord
 } from "./projectRegistry.js";
-import { CLIENT_PRESET_SETTINGS } from "../control/clientPresetSettings.js";
+import { isCustomServiceStateRoot } from "../utils/serviceState.js";
+import { CLIENT_PRESET_SETTINGS, isValidExactHttpsRedirectUri, MAX_STATIC_REDIRECT_URIS } from "../control/clientPresetSettings.js";
 import { canExportToExtension, isStaticBearerToken } from "../control/exportPolicy.js";
 import { secretEquals } from "../utils/secretEquals.js";
 import { TaskNotifications } from "./taskNotifications.js";
@@ -83,6 +87,7 @@ export type StudioServerOptions = {
   runtimeEntry?: string;
   trustedRelayBaseUrls?: string[];
   registryPath?: string;
+  discoverCliProjects?: boolean;
 };
 
 export type RunningStudioServer = {
@@ -107,9 +112,10 @@ const ScanAgentsSchema = z.object({
 });
 
 const BridgeStartRequestSchema = z.object({
+  expectedProjectUpdatedAt: z.string().max(64).optional(),
   handoffAgents: AgentPathsSchema.optional(),
   projectRoot: z.string().min(1).max(4096),
-  clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
+  clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
   tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
   port: z.number().int().min(1).max(65535).optional(),
@@ -153,7 +159,7 @@ const AddProjectSchema = z.object({
   name: z.string().max(120).optional(),
   projectRoot: z.string().min(1).max(4096),
   port: z.number().int().min(1).max(65535).optional(),
-  clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
+  clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
   handoffAgents: AgentPathsSchema.optional(),
   tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
@@ -175,9 +181,10 @@ const AddProjectSchema = z.object({
 });
 
 const UpdateProjectSchema = z.object({
+  convertToStudioMode: StudioAccessModeSchema.optional(),
   name: z.string().min(1).max(120).optional(),
   port: z.number().int().min(1).max(65535).optional(),
-  clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
+  clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
   handoffAgents: AgentPathsSchema.optional(),
   tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
@@ -212,6 +219,8 @@ const RelayOAuthAdminRequestSchema = z.object({
 
 const RelayStaticOAuthClientRequestSchema = RelayOAuthAdminRequestSchema.extend({
   clientName: z.string().max(120).optional(),
+  redirectUris: z.array(z.string().refine(isValidExactHttpsRedirectUri, "Expected an exact HTTPS callback URL."))
+    .min(1).max(MAX_STATIC_REDIRECT_URIS).optional(),
   allowVertexRedirect: z.boolean().optional()
 });
 
@@ -251,6 +260,7 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
     }
   }
   const registry = new StudioProjectRegistry(resolvedRegistryPath);
+  const discoverCliProjects = options.discoverCliProjects ?? (!process.env.VITEST && !isCustomServiceStateRoot());
   const notifications = new TaskNotifications(registry);
 
   const sessions = new Map<string, number>();
@@ -327,6 +337,7 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
           runtimeEntry: options.runtimeEntry,
           trustedRelayBaseUrls: options.trustedRelayBaseUrls,
           registry,
+          discoverCliProjects,
           notifications,
           sessions,
           attemptLogin
@@ -429,6 +440,7 @@ async function handleApiRequest(context: {
   runtimeEntry?: string;
   trustedRelayBaseUrls?: string[];
   registry: StudioProjectRegistry;
+  discoverCliProjects: boolean;
   notifications: TaskNotifications;
   sessions: Map<string, number>;
   attemptLogin: (res: ServerResponse, validate: () => boolean, invalidStatus: number, invalidMessage: string) => boolean;
@@ -445,6 +457,7 @@ async function handleApiRequest(context: {
     runtimeEntry,
     trustedRelayBaseUrls,
     registry,
+    discoverCliProjects,
     sessions
   } = context;
   const envTrustedRelayBaseUrl = getEnvTrustedRelayBaseUrl();
@@ -573,6 +586,19 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/bridge/start" && method === "POST") {
     const parsed = await readApiBody(req, BridgeStartRequestSchema);
+    const existingRecord = await registry.findByRoot(parsed.projectRoot);
+    if (parsed.expectedProjectUpdatedAt !== undefined && parsed.expectedProjectUpdatedAt !== existingRecord?.updatedAt) {
+      throw new StudioHttpError(409, "项目配置已更新，请刷新并确认最新配置后再启动。");
+    }
+    if (existingRecord?.managedBy === "cli" && existingRecord.cliMeta && !existingRecord.cliMeta.canRestartInStudio) {
+      const flagList = existingRecord.cliMeta.unrestorableFlags.join(" ");
+      throw new StudioHttpError(
+        409,
+        `该项目包含无法在 Studio 安全还原的自定义 CLI 参数${flagList ? `（${flagList}）` : ""}。请使用原始 CLI 命令启动，或在「模式配置」显式切换为 Local / Public / Extension 后再由 Studio 启动。`
+      );
+    }
+    const existingStatus = await getBridgeStatus({ projectRoot: parsed.projectRoot, includeSecret: false }).catch(() => undefined);
+    const startManagedBy = existingRecord?.managedBy === "cli" ? "cli" : "studio";
     const tunnel = parsed.tunnel ?? CLIENT_PRESET_SETTINGS[parsed.clientPreset ?? "gemini-superassistant"].tunnel;
     const safetyOverrides = safetyModePolicyOverrides(parsed.safetyMode);
     const approvedRelayUrls = [
@@ -582,7 +608,10 @@ async function handleApiRequest(context: {
     const startOptions: BridgeStartOptions = {
       projectRoot: parsed.projectRoot,
       runtime: runtimeEntry,
-      clientPreset: parsed.clientPreset,
+      observeToolCalls: true,
+      managedBy: startManagedBy,
+      ...(startManagedBy === "cli" && existingRecord?.cliMeta ? { cliMeta: existingRecord.cliMeta } : {}),
+      clientPreset: startManagedBy === "cli" ? existingRecord?.cliMeta?.explicitPreset : parsed.clientPreset,
       safetyMode: parsed.safetyMode,
       handoffAgents: parsed.handoffAgents,
       ...safetyOverrides,
@@ -609,7 +638,7 @@ async function handleApiRequest(context: {
       extensions: parsed.extensions,
       skillDirs: parsed.skillDirs,
       restartIfRunning: parsed.restartIfRunning,
-      preserveBaseConfig: true
+      preserveBaseConfig: !(startManagedBy === "studio" && existingStatus?.managedBy === "cli")
     };
     await restartBridge(startOptions);
     const fullStatus = await getBridgeStatus({ projectRoot: parsed.projectRoot, includeSecret: true });
@@ -621,8 +650,10 @@ async function handleApiRequest(context: {
       .upsertByRoot(
         {
           projectRoot: parsed.projectRoot,
+          managedBy: startManagedBy,
+          ...(startManagedBy === "cli" && existingRecord?.cliMeta ? { cliMeta: existingRecord.cliMeta } : {}),
           port: fullStatus.configSummary?.port ?? parsed.port,
-          clientPreset: parsed.clientPreset,
+          clientPreset: startManagedBy === "cli" ? existingRecord?.clientPreset : parsed.clientPreset,
           safetyMode: parsed.safetyMode,
           ...(parsed.handoffAgents !== undefined ? { handoffAgents: parsed.handoffAgents } : {}),
           tunnel,
@@ -673,6 +704,7 @@ async function handleApiRequest(context: {
     ];
     await rotateBridge({
       projectRoot: body.projectRoot,
+      observeToolCalls: true,
       runtime: runtimeEntry,
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
@@ -726,6 +758,7 @@ async function handleApiRequest(context: {
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false,
       clientName: body.clientName,
+      redirectUris: body.redirectUris,
       allowVertexRedirect: body.allowVertexRedirect
     });
     res.setHeader("Cache-Control", "no-store");
@@ -803,6 +836,12 @@ async function handleApiRequest(context: {
   }
 
   if (pathname === "/api/projects" && method === "GET") {
+    if (discoverCliProjects && !isCustomServiceStateRoot()) {
+      const liveCliProjects = await discoverRunningCliBridgesInDefaultStateDir().catch(() => []);
+      for (const item of liveCliProjects) {
+        await registry.registerCliProject(item).catch(() => undefined);
+      }
+    }
     const records = await registry.listOrSeed(defaultProjectRoot, boundPort);
     const enriched = await Promise.all(
       records.map(async (record) => enrichProjectRecord(record))
@@ -858,6 +897,8 @@ async function handleApiRequest(context: {
         await restartBridge({
           projectRoot: added.projectRoot,
           runtime: runtimeEntry,
+          observeToolCalls: true,
+          managedBy: "studio",
           clientPreset: added.clientPreset,
           safetyMode: added.safetyMode,
           ...(added.handoffAgents !== undefined ? { handoffAgents: added.handoffAgents } : {}),
@@ -988,30 +1029,32 @@ async function handleApiRequest(context: {
   if (projectIdMatch && method === "PATCH") {
     const projectId = projectIdMatch[1];
     const body = await readApiBody(req, UpdateProjectSchema);
-    const updated = await registry.update(
-      projectId,
-      {
-        name: body.name,
-        port: body.port,
-        clientPreset: body.clientPreset,
-        safetyMode: body.safetyMode,
-        ...(body.handoffAgents !== undefined ? { handoffAgents: body.handoffAgents } : {}),
-        tunnel: body.tunnel,
-        publicBaseUrl: body.publicBaseUrl,
-        relayBaseUrl: body.relayBaseUrl,
-        ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
-        relayConnectorId: body.relayConnectorId,
-        relayAuthMode: body.relayAuthMode,
-        toolProfile: body.toolProfile,
-        toolResultMode: body.toolResultMode,
-        sessionMode: body.sessionMode,
-        maxReadBytes: body.maxReadBytes,
-        maxBatchReadBytes: body.maxBatchReadBytes,
-        maxOutputBytes: body.maxOutputBytes,
-        allowedOrigins: body.allowedOrigins
-      },
-      boundPort
-    );
+    const updated = body.convertToStudioMode
+      ? await registry.convertToStudioMode(projectId, body.convertToStudioMode, boundPort)
+      : await registry.update(
+          projectId,
+          {
+            name: body.name,
+            port: body.port,
+            clientPreset: body.clientPreset,
+            safetyMode: body.safetyMode,
+            ...(body.handoffAgents !== undefined ? { handoffAgents: body.handoffAgents } : {}),
+            tunnel: body.tunnel,
+            publicBaseUrl: body.publicBaseUrl,
+            relayBaseUrl: body.relayBaseUrl,
+            ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
+            relayConnectorId: body.relayConnectorId,
+            relayAuthMode: body.relayAuthMode,
+            toolProfile: body.toolProfile,
+            toolResultMode: body.toolResultMode,
+            sessionMode: body.sessionMode,
+            maxReadBytes: body.maxReadBytes,
+            maxBatchReadBytes: body.maxBatchReadBytes,
+            maxOutputBytes: body.maxOutputBytes,
+            allowedOrigins: body.allowedOrigins
+          },
+          boundPort
+        );
     sendJson(res, 200, { project: await enrichProjectRecord(updated) });
     return;
   }
@@ -1165,12 +1208,18 @@ async function enrichProjectRecord(record: StudioProjectRecord) {
     if (item.action === "allow") allowed += 1;
     else denied += 1;
   }
-  const activePort = status.configSummary?.port ?? record.port;
+  const managedBy = record.managedBy ?? "studio";
+  const cliRuntimeOverride = managedBy === "studio" && Boolean(status.running) && status.managedBy === "cli";
+  const activePort = status.running ? (status.configSummary?.port ?? record.port) : record.port;
   return {
     ...record,
+    managedBy,
     port: activePort,
+    savedPort: record.port,
+    cliRuntimeOverride,
     status,
     auditSummary: {
+      latestAt: recentAudit[0]?.timestamp,
       total: recentAudit.length,
       allowed,
       denied

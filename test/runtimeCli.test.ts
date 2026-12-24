@@ -97,6 +97,14 @@ describe("runtime-only CLI", () => {
     expect(stdout + stderr).not.toMatch(/canary|RELAY_ADMIN_TOKEN|studio\.env/);
   });
 
+  it("selects Worker Relay explicitly for Public MCP and refuses insecure overrides", async () => {
+    const args = ["bridge", "start", "--project-root", home, "--client-preset", "public", "--port", "0"];
+    await expect(run(cli, ...args)).rejects.toMatchObject({ stderr: expect.stringContaining("--relay-base-url") });
+    for (const flags of [["--tunnel", "none"], ["--relay-auth-mode", "bearer"]]) {
+      await expect(run(cli, ...args, ...flags)).rejects.toMatchObject({ stderr: expect.stringContaining("Public MCP requires") });
+    }
+  }, 20_000);
+
   it("rejects unknown flags, missing roots, public binds and implicit token disclosure", async () => {
     for (const args of [
       ["--version", "--bad"], ["--help", "--bad"], ["unknown"], ["doctor", "--env-file", ".env"],

@@ -23,3 +23,11 @@ jobs:
       - run: npm ci --prefix studio --ignore-scripts --no-audit
       - run: npm pack --dry-run
       - run: node scripts/smoke_package.mjs
+      - name: Test Public MCP with a local Worker
+        run: |
+          npm ci --prefix relay --ignore-scripts --no-audit
+          npm ci --prefix relay/console --ignore-scripts --no-audit
+          npm --prefix relay run build:console
+          npm --prefix relay run lint
+          npm --prefix relay test
+          node scripts/smoke_public.mjs

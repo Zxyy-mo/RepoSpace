@@ -1,5 +1,6 @@
 import * as React from "react";
-import { KeyRound, Moon, ShieldCheck, Sun } from "lucide-react";
+import { KeyRound, Moon, Sun } from "lucide-react";
+import { Brand } from "@/components/Brand";
 import { loginStudio } from "@/lib/api";
 import { useColorScheme } from "@/lib/theme";
 import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@/components/ui";
@@ -53,13 +54,11 @@ export function LoginView({
         </Button>
       </div>
 
-      <Card className="w-full max-w-md shadow-lg">
+      <Card className="w-full max-w-md p-2">
         <CardHeader className="space-y-3">
-          <div className="inline-flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <ShieldCheck className="size-5" aria-hidden="true" />
-          </div>
+          <Brand />
           <div>
-            <CardTitle className="text-lg">RepoSpace Studio</CardTitle>
+            <CardTitle className="text-base">解锁 Studio</CardTitle>
             <CardDescription className="mt-1">
               本地多项目控制面板仅监听{" "}
               <code className="font-mono text-foreground">127.0.0.1:{studioPort}</code>。

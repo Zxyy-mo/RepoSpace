@@ -14,7 +14,84 @@ can move, restart, or run on a different machine entirely. It also lets one
 Cloudflare Worker deployment front **multiple independent projects** at once,
 each with its own connector ID, workspace and MCP credentials.
 
-Use **Worker Relay + OAuth 2.1** for clients such as Gemini DevMode.
+## Public MCP
+
+Select **Public** in Studio to connect [Gemini](https://developers.google.com/connected-apps/mcp/oauth),
+[ChatGPT](https://developers.openai.com/plugins/build/auth), [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp),
+[Devin](https://docs.devin.ai/work-with-devin/mcp) and desktop clients to the same project.
+Each connection uses Streamable HTTP and OAuth authorization code flow with S256
+PKCE. Each account needs access to its platform's custom MCP feature.
+Local remains the default. Public keeps the runtime on loopback and publishes
+only the authenticated project endpoint through your own Worker.
+
+1. [Deploy the Worker](#deploying-the-worker) once. For an existing deployment,
+   update the Worker code as well as Studio. Run `npm run relay:deploy` from
+   the checkout with the original account, Worker name, origin, bindings and
+   deployment flags. The script preserves existing secrets unless you request
+   rotation. Keep the local project state.
+2. Confirm the Worker origin and pair the project in Studio. Alternatively, from
+   a built checkout, supply `RELAY_ADMIN_TOKEN` through the environment for first
+   pairing and run the following command.
+
+   ```bash
+   npm run --silent bridge -- start --project-root /absolute/path/to/project \
+     --client-preset public --relay-base-url https://repospace-relay.example.workers.dev
+   ```
+
+3. Copy the same `publicMcpUrl` into each client's remote MCP settings.
+   Leave credentials out of the URL. Choose OAuth and automatic registration
+   where available. On **your Worker origin** check the connector, permissions
+   and callback before entering `RELAY_ADMIN_PASSWORD`. A dynamically registered
+   client's display name is self-reported. Never give the client either Worker
+   admin secret.
+4. Begin with a read-only sample. Ask each client to read `note.txt`, change
+   it locally, then read it again. Revoke one grant in Studio and confirm
+   the other client can still read the file. Stopping Bridge disconnects the
+   project for everyone. Revoke grants separately to withdraw authorization.
+
+**Working on one checkout.** Leave all clients connected and ask the one
+you choose to make a change. The other clients can read the updated file
+immediately. They do not share chat history. Direct writes require explicitly
+enabling workspace direct edit on a supported Mac or Linux host. Each client
+should call `read_file` before editing and use its returned SHA-256 revision.
+A stale revision returns `EDIT_CONFLICT`. Read the file again before retrying.
+
+The clients share the project's tool permissions. Use separate connectors
+for different permission boundaries. Expanding access can require fresh
+authorization. Public rejects tunnel and Bearer overrides.
+
+**Client registration.** Dynamic registration accepts the supported Gemini,
+ChatGPT, Claude and Devin cloud callbacks. The Worker fetches metadata only
+from the pinned [ChatGPT](https://chatgpt.com/oauth/client.json),
+[Claude](https://claude.ai/oauth/mcp-oauth-client-metadata) and
+[Devin](https://api.devin.ai/mcp/oauth/client-metadata.json) URLs with redirects
+disabled. Each metadata document must match its own ID, name, exact callback
+and public-client token exchange (`none`) with PKCE. Devin uses separate
+callbacks for metadata and dynamic registration.
+It does not implement `private_key_jwt` or fetch arbitrary client URLs.
+If metadata verification fails, use dynamic registration where supported.
+For a client requiring manual registration, use its exact HTTPS redirect URI.
+There is one static client per connector. Replacing it revokes its existing grants.
+
+**Windsurf.** The Studio guide uses the third-party
+[mcp-remote](https://github.com/punkpeye/mcp-remote) stdio proxy. To enable
+desktop callbacks, deploy with `npm run relay:deploy -- --desktop-oauth`
+and retain any existing deployment flags on subsequent updates.
+This opts the entire Worker into literal loopback IP OAuth redirects. Leave
+it off when using only web clients. Copy the Windsurf entry from Studio into
+`mcpServers` in the editor's MCP settings. It uses the same HTTPS URL, runs
+`mcp-remote@0.19.0` through npx, and sends the authorization response to
+`http://127.0.0.1:<port>/oauth/callback`. Review the callback before approving.
+
+**Local regression test.** From a built checkout, run `npm ci --prefix relay`,
+`npm ci --prefix relay/console`, `npm --prefix relay run build:console`,
+`npm --prefix relay test` and `node scripts/smoke_public.mjs`. The smoke test
+uses a disposable loopback Worker and six simulated clients. It checks
+read-only defaults, shared edits, stale revisions and revocation. It requires no
+cloud account and never follows the provider redirects.
+
+## Other connection modes
+
 Clients using a static MCP Bearer token can select Relay's Bearer mode.
 The other tunnel modes (`none`, `external`, `cloudflare`) keep their existing
 authentication behavior.
@@ -22,7 +99,7 @@ authentication behavior.
 ## Architecture
 
 ```text
-ChatGPT (MCP client)
+Gemini / ChatGPT / other MCP client
         |
         | HTTPS to a stable https://<worker>.workers.dev/mcp/<connectorId>
         v
@@ -106,11 +183,10 @@ session. If you host the console on a custom domain you can also route
 `/mcp/*` and `/admin/*` to different hostnames for a hard origin split; that
 is optional and not required by the rules above.
 
-The connector id (e.g. `e2e-real-test` in the URL) is **not** a secret by
-itself; treat it like a subdomain name, not a password. Anyone who knows a
-connector id but not its pairing secret cannot attach a runner to it, and
-anyone who can reach `/mcp/<connectorId>` without the real MCP bearer token
-still gets rejected by the unchanged local `validateBearerToken` check.
+The connector ID is public. Attaching a runner requires the pairing secret.
+In Public mode, the Worker checks the access token and active grant, and
+the local runtime verifies the project-bound JWT. Legacy Bearer mode uses
+the local static token check.
 
 ## Deploying the Worker
 
@@ -208,7 +284,8 @@ This single command:
 5. Prints `publicMcpUrl` as `https://.../mcp/<connectorId>`. In OAuth mode,
    enter the URL in the client and approve access on the Worker consent page
    with `RELAY_ADMIN_PASSWORD`. In Bearer mode, use the URL and the project's
-   `token`. Add `--redact` to `start` or `rotate` to mask that field in stdout.
+   `token`. Output masks tokens by default. Use `--show-token` only for a
+   static Bearer client in a private terminal.
 
 Useful flags:
 

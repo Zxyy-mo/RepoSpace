@@ -18,7 +18,12 @@ import { readAuditLogTail, readLastFileLines } from "../tools/auditLogTail.js";
 import { isInside, renameWithWindowsRetry } from "../codexHandoff/privateState.js";
 import { acquireProcessLock } from "../utils/processLock.js";
 import { ensureSafeDirectory, isMissingFile, openRegularFile, readBoundedFile } from "../utils/safeFile.js";
-import { projectServiceStatePath } from "../utils/serviceState.js";
+import {
+  canonicalizeSystemPath,
+  isCustomServiceStateRoot,
+  projectServiceStatePath,
+  resolveServiceStateRoot
+} from "../utils/serviceState.js";
 import { openWindowsStopTarget, windowsProcessCommand } from "../utils/windowsProcess.js";
 import { windowsDirectory } from "../utils/windowsFiles.js";
 import {
@@ -27,7 +32,7 @@ import {
   type RelayCapability, type RelayConnectorState
 } from "./relayAuthorization.js";
 import { codexWorkerCommand } from "./runtimeCommands.js";
-import { CLIENT_PRESET_SETTINGS } from "./clientPresetSettings.js";
+import { CLIENT_PRESET_SETTINGS, defaultClientOrigins, defaultsToOAuth } from "./clientPresetSettings.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -36,12 +41,112 @@ export const DEFAULT_TOKEN_ENV = "SECURE_MCP_TOKEN";
 export { DEFAULT_RELAY_ADMIN_TOKEN_ENV, DEFAULT_RELAY_PAIRING_SECRET_ENV } from "./relayAuthorization.js";
 export const DEFAULT_RELAY_BASE_URL_ENV = "RELAY_BASE_URL";
 
-const ClientPresetSchema = z.enum([
+export const ClientPresetSchema = z.enum([
+  "public",
   "gemini-superassistant",
   "gemini-devmode",
   "local-cli",
   "chatgpt"
 ]);
+
+export const ManagedBySchema = z.enum(["studio", "cli"]);
+export type ManagedBy = z.infer<typeof ManagedBySchema>;
+
+export const CliLaunchMetaSchema = z.object({
+  explicitPreset: ClientPresetSchema.optional(),
+  unrestorableFlags: z.array(z.string().min(1).max(64)).max(100).default([]),
+  canRestartInStudio: z.boolean().default(true)
+});
+export type CliLaunchMeta = z.infer<typeof CliLaunchMetaSchema>;
+
+export const STUDIO_RESTORABLE_CLI_FLAGS = new Set([
+  "project-root",
+  "port",
+  "host",
+  "tunnel",
+  "public-base-url",
+  "client-preset",
+  "safety-mode",
+  "session-mode",
+  "tool-profile",
+  "tool-result-mode",
+  "allowed-origins",
+  "max-read-bytes",
+  "max-batch-read-bytes",
+  "max-output-bytes",
+  "relay-base-url",
+  "relay-proxy-url",
+  "relay-connector-id",
+  "relay-auth-mode"
+]);
+
+const INTERNAL_OPTION_KEYS = new Set([
+  "projectRoot",
+  "port",
+  "host",
+  "tunnel",
+  "publicBaseUrl",
+  "clientPreset",
+  "safetyMode",
+  "sessionMode",
+  "toolProfile",
+  "toolResultMode",
+  "allowedOrigins",
+  "maxReadBytes",
+  "maxBatchReadBytes",
+  "maxOutputBytes",
+  "relayBaseUrl",
+  "relayProxyUrl",
+  "relayConnectorId",
+  "relayAuthMode",
+  "managedBy",
+  "cliMeta",
+  "studioRegistryPath",
+  "observeToolCalls",
+  "trustedRelayBaseUrls",
+  "allowInheritedRelayAdminToken",
+  "relayAdminToken",
+  "runtime",
+  "stateDir",
+  "restartIfRunning",
+  "preserveBaseConfig",
+  "baseConfig"
+]);
+
+export function collectUnrestorableCliFlags(flagNames: Iterable<string>): string[] {
+  const unrestorable = new Set<string>();
+  for (const raw of flagNames) {
+    const normalized = raw.replace(/^--+/, "").trim();
+    if (!normalized || normalized === "state-dir") continue;
+    if (!STUDIO_RESTORABLE_CLI_FLAGS.has(normalized)) {
+      unrestorable.add(`--${normalized}`);
+    }
+  }
+  return [...unrestorable].sort();
+}
+
+function deriveCliLaunchMetaFromOptions(options: BridgeStartOptions): CliLaunchMeta {
+  if (options.cliMeta) {
+    const unique = [...new Set(options.cliMeta.unrestorableFlags)].sort();
+    return {
+      explicitPreset: options.cliMeta.explicitPreset ?? options.clientPreset,
+      unrestorableFlags: unique,
+      canRestartInStudio: options.cliMeta.canRestartInStudio && unique.length === 0
+    };
+  }
+  const unrestorable = new Set<string>();
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || INTERNAL_OPTION_KEYS.has(key)) continue;
+    const kebab = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+    unrestorable.add(`--${kebab}`);
+  }
+  const sorted = [...unrestorable].sort();
+  return {
+    explicitPreset: options.clientPreset,
+    unrestorableFlags: sorted,
+    canRestartInStudio: sorted.length === 0
+  };
+}
 
 const StoppedProcessRecordSchema = z.object({
   kind: z.enum(["tunnel", "runtime"]),
@@ -75,6 +180,8 @@ const BridgeStateSchema = z.object({
   publicMcpUrl: z.string().min(1),
   clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
+  managedBy: ManagedBySchema.optional(),
+  cliMeta: CliLaunchMetaSchema.optional(),
   codexHandoffEnabled: z.boolean().default(false),
   extensionsEnabled: z.boolean().default(false),
   hostMcpEnabled: z.boolean().default(false),
@@ -92,11 +199,7 @@ const projectLifecycleLocks = new Map<string, Promise<void>>();
 
 type BridgeLocation = Pick<BridgeStartOptions, "projectRoot" | "stateDir" | "config">;
 
-export type ClientPreset =
-  | "gemini-superassistant"
-  | "gemini-devmode"
-  | "local-cli"
-  | "chatgpt";
+export type ClientPreset = z.infer<typeof ClientPresetSchema>;
 
 export type SafetyMode =
   | "read-only-sandbox"
@@ -213,6 +316,10 @@ export type BridgeStartOptions = {
   restartIfRunning?: boolean;
   preserveBaseConfig?: boolean;
   baseConfig?: RuntimeConfig;
+  managedBy?: ManagedBy;
+  cliMeta?: CliLaunchMeta;
+  studioRegistryPath?: string;
+  observeToolCalls?: boolean;
 };
 
 export type { RelayConnectorState } from "./relayAuthorization.js";
@@ -256,6 +363,8 @@ export type BridgeState = {
   publicMcpUrl: string;
   clientPreset?: ClientPreset;
   safetyMode?: SafetyMode;
+  managedBy?: ManagedBy;
+  cliMeta?: CliLaunchMeta;
   codexHandoffEnabled: boolean;
   extensionsEnabled: boolean;
   hostMcpEnabled: boolean;
@@ -297,6 +406,7 @@ export type BridgeConfigSummary = {
 
 export type BridgeStatusSnapshot = {
   running: boolean;
+  toolCallCount?: number;
   legacyBridge?: true;
   runtimePid?: number;
   credentialVersion?: string;
@@ -313,6 +423,8 @@ export type BridgeStatusSnapshot = {
   configPath?: string;
   clientPreset?: ClientPreset;
   safetyMode?: SafetyMode;
+  managedBy?: ManagedBy;
+  cliMeta?: CliLaunchMeta;
   codexHandoffEnabled?: boolean;
   extensionsEnabled?: boolean;
   hostMcpEnabled?: boolean;
@@ -400,6 +512,21 @@ export function resolveStatePaths(options: BridgeLocation): {
   return { projectRoot, stateDir, statePath, configPath, relayStatePath };
 }
 
+// Public cannot silently downgrade to a bearer tunnel, including on restart or rotation.
+export function validPublicTransport(options: Pick<BridgeStartOptions, "clientPreset" | "tunnel" | "relayAuthMode">): boolean {
+  return options.clientPreset !== "public" || (options.tunnel === "worker-relay" && options.relayAuthMode === "oauth");
+}
+
+export const PUBLIC_TRANSPORT_ERROR = "Public MCP requires --tunnel worker-relay and --relay-auth-mode oauth.";
+
+function resolveStartOptions(options: BridgeStartOptions): BridgeStartOptions {
+  if (!options.baseConfig) return applyPresetDefaults(options);
+  if (options.clientPreset !== "public") return options;
+  const resolved = { ...options, tunnel: options.tunnel ?? "worker-relay", relayAuthMode: options.relayAuthMode ?? "oauth" };
+  if (!validPublicTransport(resolved)) throw new Error(PUBLIC_TRANSPORT_ERROR);
+  return resolved;
+}
+
 export function applyPresetDefaults(options: BridgeStartOptions): BridgeStartOptions {
   const merged: BridgeStartOptions = { ...options };
   const clientPreset = options.clientPreset;
@@ -418,10 +545,11 @@ export function applyPresetDefaults(options: BridgeStartOptions): BridgeStartOpt
   merged.host ??= "127.0.0.1";
   merged.safetyMode ??= "read-only-strict";
   merged.tunnel ??= "none";
-  if (clientPreset === "gemini-devmode" && merged.tunnel === "worker-relay") {
+  if (defaultsToOAuth(clientPreset) && merged.tunnel === "worker-relay") {
     merged.relayAuthMode ??= "oauth";
   }
 
+  if (!validPublicTransport(merged)) throw new Error(PUBLIC_TRANSPORT_ERROR);
   const safetyMode = merged.safetyMode;
   if (safetyMode === "read-only-strict") {
     merged.allowExec = false;
@@ -481,6 +609,7 @@ export function buildRuntimeConfig(
   };
 
   const relayAuthMode: RelayAuthMode = relayConnector?.authMode ?? "bearer";
+  if (!validPublicTransport({ ...options, relayAuthMode })) throw new Error(PUBLIC_TRANSPORT_ERROR);
   const useRelayJwt = Boolean(relayConnector && relayAuthMode === "oauth");
   const normalizedRelayBase = relayConnector?.relayBaseUrl.replace(/\/+$/, "");
   const encodedConnectorId = relayConnector ? encodeURIComponent(relayConnector.connectorId) : "";
@@ -508,11 +637,7 @@ export function buildRuntimeConfig(
       authMode: (useRelayJwt ? "relay-jwt" : "static-bearer") as "static-bearer" | "relay-jwt",
       authTokenEnv: tokenEnv,
       ...(relayJwtConfig ? { relayJwt: relayJwtConfig } : {}),
-      allowedOrigins: splitList(options.allowedOrigins) ?? base?.server.allowedOrigins ?? [
-        "https://chatgpt.com",
-        "https://chat.openai.com",
-        "https://gemini.google.com"
-      ],
+      allowedOrigins: splitList(options.allowedOrigins) ?? base?.server.allowedOrigins ?? defaultClientOrigins(options.clientPreset),
       allowedHosts: splitList(options.allowedHosts) ?? mergeAllowedHosts(base?.server.allowedHosts, options, host),
       sessionMode: options.sessionMode ?? base?.server.sessionMode ?? "auto",
       toolProfile: options.toolProfile ?? base?.server.toolProfile ?? "full",
@@ -701,13 +826,6 @@ async function resolveExternalStatePath(projectRoot: string, target: string): Pr
   return canonical;
 }
 
-function canonicalizeSystemPath(resolved: string): string {
-  // macOS exposes /var and /tmp through system-managed aliases.
-  return process.platform === "darwin" && /^\/(tmp|var)(\/|$)/.test(resolved)
-    ? `/private${resolved}`
-    : resolved;
-}
-
 async function assertPrivateStateDirectory(dir: string): Promise<void> {
   if (process.platform === "win32") windowsDirectory(dir, false, true);
   const stat = await fs.lstat(dir);
@@ -852,7 +970,7 @@ async function preflightStartOptions(
   realStateDir: string,
   currentRunningPort?: number
 ): Promise<RelayStartupPlan | undefined> {
-  const options = rawOptions.baseConfig ? rawOptions : applyPresetDefaults(rawOptions);
+  const options = resolveStartOptions(rawOptions);
   const { projectRoot } = resolveStatePaths(options);
 
   const port = Number(options.port ?? DEFAULT_MCP_PORT);
@@ -915,7 +1033,7 @@ async function preflightStartOptions(
     const target = normalizeRelayBaseUrl(options.relayBaseUrl);
     const existingRelay = await readRelayStateIfExists(path.join(realStateDir, "relay-state.json"));
     const desiredAuthMode: RelayAuthMode =
-      options.relayAuthMode ?? (options.clientPreset === "gemini-devmode" ? "oauth" : existingRelay?.authMode ?? "bearer");
+      options.relayAuthMode ?? (defaultsToOAuth(options.clientPreset) ? "oauth" : existingRelay?.authMode ?? "bearer");
     dryRunRelayConnector = {
       connectorId: options.relayConnectorId ?? existingRelay?.connectorId ?? "preflight-placeholder",
       relayBaseUrl: target.normalizedUrl,
@@ -1043,10 +1161,13 @@ export async function restartBridge(rawOptions: BridgeStartOptions): Promise<Bri
             allowInheritedRelayAdminToken: rawOptions.allowInheritedRelayAdminToken,
             clientPreset: existingState.clientPreset,
             safetyMode: existingState.safetyMode,
+            managedBy: existingState.managedBy,
+            cliMeta: existingState.cliMeta,
             runtime: existingState.runtime.entry
           }, {
             ...(previousRelay ? { relayPlan: { connector: previousRelay } } : {}),
-            reuseTunnel
+            reuseTunnel,
+            skipCliDiscovery: true
           });
         } catch (rollbackError) {
           const primaryMessage = startError instanceof Error ? startError.message : String(startError);
@@ -1083,9 +1204,10 @@ async function startBridgeUnlocked(
     onRelayCommit?: () => void;
     beforeStartingTunnel?: () => Promise<void>;
     reuseTunnel?: TunnelState;
+    skipCliDiscovery?: boolean;
   } = {}
 ): Promise<BridgeState> {
-  const options = rawOptions.baseConfig ? rawOptions : applyPresetDefaults(rawOptions);
+  const options = resolveStartOptions(rawOptions);
   const { projectRoot, stateDir } = resolveStatePaths(options);
 
   const realStateDir = await ensureSafeStateDir(projectRoot, stateDir);
@@ -1135,7 +1257,10 @@ async function startBridgeUnlocked(
     [runtimeEntry, `--config=${configPath}`],
     {
       cwd: projectRoot,
-      env: childEnv(options, { [tokenEnv]: token })
+      env: childEnv(options, {
+        ...(options.observeToolCalls ? { REPOSPACE_STUDIO_ACTIVITY: "1" } : {}),
+        [tokenEnv]: token
+      })
     },
     outPath,
     errPath,
@@ -1144,7 +1269,7 @@ async function startBridgeUnlocked(
 
   const children = [runtime];
   try {
-    const listening = new URL(await waitForRuntimeReady(runtime));
+    const listening = new URL(await waitForRuntimeReady(runtime, options.observeToolCalls));
     if (!isLiveChild(runtime)) throw new Error("Bridge runtime exited during startup.");
     if (port !== 0 && Number(listening.port) !== port) throw new Error("Bridge runtime bound an unexpected port.");
     const localMcpUrl = `http://127.0.0.1:${listening.port}/mcp`;
@@ -1175,6 +1300,8 @@ async function startBridgeUnlocked(
     }
     const publicMcpUrl = tunnel.publicMcpUrl
       ?? (tunnel.publicBaseUrl ? `${tunnel.publicBaseUrl.replace(/\/+$/, "")}/mcp` : localMcpUrl);
+    const resolvedCliMeta =
+      options.managedBy === "cli" ? deriveCliLaunchMetaFromOptions(rawOptions) : undefined;
     const state: BridgeState = {
       startedAt: new Date().toISOString(),
       projectRoot,
@@ -1185,6 +1312,8 @@ async function startBridgeUnlocked(
       publicMcpUrl,
       clientPreset: options.clientPreset,
       safetyMode: config.safetyMode,
+      ...(options.managedBy ? { managedBy: options.managedBy } : {}),
+      ...(resolvedCliMeta ? { cliMeta: resolvedCliMeta } : {}),
       codexHandoffEnabled: config.codexHandoff.enabled,
       extensionsEnabled: config.extensions.enabled,
       hostMcpEnabled: config.extensions.hostMcpEnabled,
@@ -1201,6 +1330,9 @@ async function startBridgeUnlocked(
     };
     await writePrivateFileAtomic(realStateDir, "bridge-state.json", JSON.stringify(state, null, 2));
     for (const child of children) child.unref();
+    if (!startup.skipCliDiscovery) {
+      await notifyCliProjectRegistered(state, config, rawOptions);
+    }
     return state;
   } catch (error) {
     const cleanup = await Promise.allSettled(children.map(async (child) => {
@@ -1216,7 +1348,26 @@ async function startBridgeUnlocked(
   }
 }
 
-async function waitForRuntimeReady(runtime: ChildProcess): Promise<string> {
+// Live progress belongs to this parent/child pair only. No per-call payloads or disk writes.
+const runtimeCalls = new Map<number, { count: number }>();
+
+function observeRuntimeCalls(runtime: ChildProcess) {
+  const pid = runtime.pid!;
+  const calls = { count: 0 };
+  runtimeCalls.set(pid, calls);
+  const onMessage = (message: unknown) => {
+    if (message === "mcp-tool-call") calls.count++;
+  };
+  runtime.on("message", onMessage);
+  runtime.once("disconnect", () => {
+    runtime.off("message", onMessage);
+    if (runtimeCalls.get(pid) === calls) runtimeCalls.delete(pid);
+  });
+  // Closing Studio must still leave a detached bridge running.
+  runtime.channel?.unref();
+}
+
+async function waitForRuntimeReady(runtime: ChildProcess, observeToolCalls = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => finish(new Error("Timed out waiting for Bridge runtime health readiness.")), 5000);
     const onError = (error: Error) => finish(error);
@@ -1230,7 +1381,10 @@ async function waitForRuntimeReady(runtime: ChildProcess): Promise<string> {
       runtime.off("message", onMessage);
       runtime.off("exit", onExit);
       runtime.off("error", onError);
-      if (runtime.connected) runtime.disconnect();
+      if (runtime.connected) {
+        if (!error && observeToolCalls) observeRuntimeCalls(runtime);
+        else runtime.disconnect();
+      }
       if (error) reject(error);
       else if (url) resolve(url);
     }
@@ -1363,6 +1517,7 @@ export async function getBridgeStatus(
   return {
     running,
     runtimePid: state.runtime?.pid,
+    toolCallCount: running ? runtimeCalls.get(state.runtime.pid)?.count : undefined,
     credentialVersion: running ? createHmac("sha256", versionKey)
       .update(JSON.stringify([state.projectRoot, state.runtime.pid, state.startedAt, state.token]))
       .digest("hex") : undefined,
@@ -1383,6 +1538,8 @@ export async function getBridgeStatus(
     configPath: loadedConfig ? candidateConfigPath : undefined,
     clientPreset: state.clientPreset,
     safetyMode: state.safetyMode,
+    managedBy: state.managedBy,
+    cliMeta: state.cliMeta,
     codexHandoffEnabled: state.codexHandoffEnabled,
     extensionsEnabled: state.extensionsEnabled,
     hostMcpEnabled: state.hostMcpEnabled,
@@ -1467,6 +1624,24 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
     state.tunnel.mode === "worker-relay"
       ? await readRelayStateIfExists(path.join(realStateDir, "relay-state.json"))
       : undefined;
+  const effectiveManagedBy = options.managedBy ?? state.managedBy;
+  const defaultConfigPath = path.join(realStateDir, "runtime.config.json");
+  const hasCustomConfig = path.resolve(configPath) !== path.resolve(defaultConfigPath);
+  const mergedUnrestorableFlags = [
+    ...new Set([
+      ...(state.cliMeta?.unrestorableFlags ?? []),
+      ...(options.cliMeta?.unrestorableFlags ?? []),
+      ...(hasCustomConfig ? ["--config"] : [])
+    ])
+  ].sort();
+  const mergedCliMeta: CliLaunchMeta | undefined =
+    effectiveManagedBy === "cli"
+      ? {
+          explicitPreset: options.cliMeta?.explicitPreset ?? state.cliMeta?.explicitPreset ?? state.clientPreset,
+          unrestorableFlags: mergedUnrestorableFlags,
+          canRestartInStudio: mergedUnrestorableFlags.length === 0
+        }
+      : undefined;
   const rotateStartOptions: BridgeStartOptions = {
     baseConfig: existingRuntimeConfig,
     tunnel: state.tunnel.mode,
@@ -1478,6 +1653,8 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
     clientPreset: state.clientPreset,
     safetyMode: state.safetyMode,
     ...options,
+    managedBy: effectiveManagedBy,
+    cliMeta: mergedCliMeta,
     config: configPath,
     runtime: options.runtime,
     extensionConfigValue: options.extensionsConfig ? undefined : existingRuntimeConfig.extensions,
@@ -1485,6 +1662,7 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
     projectRoot,
     port: targetPort
   };
+  if (!validPublicTransport(rotateStartOptions)) throw new Error(PUBLIC_TRANSPORT_ERROR);
   const rotateConfig = buildRuntimeConfig(
     projectRoot,
     targetPort,
@@ -2069,7 +2247,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
   const existing = await readRelayStateIfExists(relayStatePath);
   const wantConnectorId = options.relayConnectorId;
   const desiredAuthMode: RelayAuthMode =
-    options.relayAuthMode ?? (options.clientPreset === "gemini-devmode" ? "oauth" : existing?.authMode ?? "bearer");
+    options.relayAuthMode ?? (defaultsToOAuth(options.clientPreset) ? "oauth" : existing?.authMode ?? "bearer");
 
   if (
     existing?.connectorId &&
@@ -2385,11 +2563,12 @@ export async function createRelayStaticOAuthClient(
     | "relayAdminTokenEnv"
     | "trustedRelayBaseUrls"
     | "allowInheritedRelayAdminToken"
-  > & { clientName?: string; allowVertexRedirect?: boolean }
+  > & { clientName?: string; allowVertexRedirect?: boolean; redirectUris?: string[] }
 ): Promise<RelayStaticOAuthClientCreated> {
   const { connectorId, relayBaseUrl, adminToken, proxyUrl } = await resolveRelayAdminContextForProject(options);
   const body: Record<string, unknown> = {};
   if (options.clientName?.trim()) body.clientName = options.clientName.trim();
+  if (options.redirectUris !== undefined) body.redirectUris = options.redirectUris;
   if (options.allowVertexRedirect) body.allowVertexRedirect = true;
   const created = await callRelayAdmin(
     relayBaseUrl,
@@ -2985,6 +3164,158 @@ function portFromUrl(url: string | undefined): number {
   if (!url) return DEFAULT_MCP_PORT;
   const parsedPort = new URL(url).port;
   return parsedPort ? Number(parsedPort) : DEFAULT_MCP_PORT;
+}
+
+export type CliDiscoveredProjectInput = {
+  projectRoot: string;
+  port: number;
+  clientPreset: ClientPreset;
+  safetyMode: SafetyMode;
+  handoffAgents?: AgentPaths;
+  tunnel: TunnelMode;
+  publicBaseUrl?: string;
+  relayBaseUrl?: string;
+  relayProxyUrl?: string;
+  relayConnectorId?: string;
+  relayAuthMode?: RelayAuthMode;
+  toolProfile: "full" | "compact";
+  toolResultMode: "summary-only" | "text-and-structured";
+  sessionMode: "stateful" | "auto" | "stateless";
+  maxReadBytes: number;
+  maxBatchReadBytes?: number;
+  maxOutputBytes?: number;
+  allowedOrigins: string[];
+  cliMeta: CliLaunchMeta;
+};
+
+function normalizeBridgeTunnelMode(mode: string | undefined): TunnelMode {
+  if (mode === "none" || mode === "local" || mode === "external" || mode === "cloudflare" || mode === "worker-relay") {
+    return mode;
+  }
+  return "none";
+}
+
+function inferCliRecordPreset(
+  explicitPreset: ClientPreset | undefined,
+  tunnelMode: TunnelMode,
+  relayAuthMode: RelayAuthMode | undefined
+): ClientPreset {
+  if (explicitPreset) return explicitPreset;
+  if (tunnelMode === "worker-relay" && relayAuthMode === "oauth") return "public";
+  if (tunnelMode === "external" || tunnelMode === "cloudflare" || tunnelMode === "worker-relay") return "chatgpt";
+  return "local-cli";
+}
+
+function buildCliDiscoveryInput(state: BridgeState, config: RuntimeConfig | undefined): CliDiscoveredProjectInput {
+  const tunnel = normalizeBridgeTunnelMode(state.tunnel.mode);
+  const relayAuthMode: RelayAuthMode | undefined =
+    tunnel === "worker-relay" ? (state.tunnel.relayAuthMode ?? config?.relay.authMode ?? "bearer") : undefined;
+  const clientPreset = inferCliRecordPreset(state.clientPreset, tunnel, relayAuthMode);
+  const rawPort = config?.server.port ?? portFromUrl(state.localMcpUrl);
+  const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : DEFAULT_MCP_PORT;
+  const safetyMode: SafetyMode = state.safetyMode ?? config?.safetyMode ?? "read-only-strict";
+  const unrestorable = new Set(state.cliMeta?.unrestorableFlags);
+  // Discovery must not copy URL credentials or query tokens into the project
+  // registry. Keep the original CLI runtime intact and require CLI for relaunch.
+  function registryUrl(raw: string | undefined, flag: string): string | undefined {
+    if (!raw) return undefined;
+    const url = URL.parse(raw);
+    if (url && !url.username && !url.password && !url.search && !url.hash) return raw;
+    unrestorable.add(flag);
+    return undefined;
+  }
+  const publicBaseUrl = tunnel === "external" ? registryUrl(state.tunnel.publicBaseUrl, "--public-base-url") : undefined;
+  const relayProxyUrl = tunnel === "worker-relay" ? registryUrl(config?.relay.proxyUrl, "--relay-proxy-url") : undefined;
+  const cliMeta: CliLaunchMeta = {
+    explicitPreset: state.cliMeta?.explicitPreset ?? state.clientPreset,
+    unrestorableFlags: [...unrestorable].sort(),
+    canRestartInStudio: state.cliMeta?.canRestartInStudio !== false && unrestorable.size === 0
+  };
+  return {
+    projectRoot: state.projectRoot,
+    port,
+    clientPreset,
+    safetyMode,
+    handoffAgents: config?.codexHandoff.agents,
+    tunnel,
+    publicBaseUrl,
+    relayBaseUrl: tunnel === "worker-relay" ? (state.tunnel.relayBaseUrl ?? config?.relay.relayBaseUrl) : undefined,
+    relayProxyUrl,
+    relayConnectorId: tunnel === "worker-relay" ? (state.tunnel.connectorId ?? config?.relay.connectorId) : undefined,
+    relayAuthMode,
+    toolProfile: config?.server.toolProfile ?? "full",
+    toolResultMode: config?.server.toolResultMode ?? "text-and-structured",
+    sessionMode: config?.server.sessionMode ?? "auto",
+    maxReadBytes: config?.workspace.maxReadBytes ?? 1048576,
+    maxBatchReadBytes: config?.workspace.maxBatchReadBytes,
+    maxOutputBytes: config?.sandbox.maxOutputBytes,
+    allowedOrigins: config?.server.allowedOrigins ?? defaultClientOrigins(clientPreset),
+    cliMeta
+  };
+}
+
+async function notifyCliProjectRegistered(
+  state: BridgeState,
+  config: RuntimeConfig,
+  options: BridgeStartOptions
+): Promise<void> {
+  try {
+    if (state.managedBy !== "cli") return;
+    if (options.stateDir) return;
+    if (isCustomServiceStateRoot()) return;
+    if (!options.studioRegistryPath && process.env.VITEST) return;
+    const { StudioProjectRegistry, defaultStudioRegistryPath } = await import("../studio/projectRegistry.js");
+    const registry = new StudioProjectRegistry(options.studioRegistryPath ?? defaultStudioRegistryPath());
+    await registry.registerCliProject(buildCliDiscoveryInput(state, config));
+  } catch {
+    // Non-fatal: Studio discovery failure must never block or pollute CLI execution.
+  }
+}
+
+export async function discoverRunningCliBridgesInDefaultStateDir(): Promise<CliDiscoveredProjectInput[]> {
+  if (isCustomServiceStateRoot()) return [];
+  const stateRoot = canonicalizeSystemPath(resolveServiceStateRoot());
+  const projectsDir = path.join(stateRoot, "projects");
+  try {
+    await assertPrivateStateDirectory(stateRoot);
+    await assertPrivateStateDirectory(projectsDir);
+  } catch {
+    return [];
+  }
+  let entries: fsSync.Dirent[];
+  try {
+    entries = await fs.readdir(projectsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const discovered: CliDiscoveredProjectInput[] = [];
+  const maxEntries = 200;
+  let inspected = 0;
+  for (const entry of entries) {
+    if (inspected >= maxEntries) break;
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !/^[0-9a-f]{64}$/.test(entry.name)) {
+      continue;
+    }
+    inspected += 1;
+    try {
+      const stateDir = path.join(projectsDir, entry.name);
+      await assertPrivateStateDirectory(stateDir);
+      const state = await readBridgeStateIfExists(path.join(stateDir, "bridge-state.json"));
+      if (!state || state.managedBy !== "cli") continue;
+      const realRoot = await fs.realpath(path.resolve(state.projectRoot));
+      const rootStat = await fs.stat(realRoot);
+      if (!rootStat.isDirectory()) continue;
+      const expectedId = createHash("sha256").update(realRoot).digest("hex");
+      if (expectedId !== entry.name) continue;
+      const status = await getBridgeStatus({ projectRoot: realRoot, includeSecret: false });
+      if (!status.running || status.managedBy !== "cli") continue;
+      const config = await readRuntimeConfigIfExists(realRoot, stateDir);
+      discovered.push(buildCliDiscoveryInput({ ...state, projectRoot: realRoot }, config));
+    } catch {
+      // Skip individual corrupted or inaccessible project state entries.
+    }
+  }
+  return discovered;
 }
 
 function sleep(ms: number): Promise<void> {

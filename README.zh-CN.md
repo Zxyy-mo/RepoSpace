@@ -1,10 +1,12 @@
-# RepoSpace · 本地代码搜索 MCP 服务器
+# RepoSpace — 让网页 AI 接管你的本地编程工作流。
 
 [English](README.md) · **简体中文**
 
-**按项目隔离、默认极致只读的本地代码 MCP 服务器。** 代码刚保存、还没提交，就能让本地 MCP 客户端或网页版 Gemini / ChatGPT 按需搜索并读取你明确授权的本地目录——不开放通用宿主机 Shell，不碰桌面 GUI，按需启用默认断网的 Docker 副本验证。
+**让 Gemini、ChatGPT 直接读取本地项目，调用 Codex、Claude Code、Antigravity 编写代码、执行测试和完成任务。按项目授权，默认只读，关键操作可审批。**
 
-- **立即试用**：在可信的空目录运行 `npx repospace@0.5.0`，然后点 **试用示例项目**。不用下载源码或本地编译。
+> **能力与权限边界说明**：新项目默认仅启用**极致只读**，不具备写入或命令执行权限；Codex、Claude Code、Antigravity 等本地 Agent 需**另行在本机安装、配置，并在切换至「只读沙箱 + 本地 Agent Handoff」后才会启用**。不同权限模式彼此独立：Docker 沙箱在过滤后的无网副本中运行测试；Agent Handoff 支持关键操作本机审批（受项目策略与 Agent 自身权限规则约束，并非所有操作均逐次弹窗）；工作区直改直接写入文件、无需逐次确认。全模式均不提供通用宿主机 Shell 或桌面 GUI 遥控。
+
+- **立即试用**：在可信的空目录运行 `npx repospace@0.5.1`，然后点 **试用隔离示例**。不用下载源码或本地编译。
 - **[零基础图文入门](docs/getting-started.zh-CN.md)** · **[让 AI 协助安全预检（AGENT_SETUP.md）](docs/AGENT_SETUP.md)** · **[快速开始](#快速开始)** · **[系统架构](#系统架构)** · **[安全边界](#哪些数据会离开本机)**
 
 ![网页 AI 询问项目入口。RepoSpace 在本机检查权限，返回允许读取的代码，拦截 .env。](docs/assets/repospace-zh.svg)
@@ -49,16 +51,16 @@
 
 ### 用 npx 启动 Studio
 
-在可信的空目录打开终端，运行[已发布的 npm 包](https://www.npmjs.com/package/repospace/v/0.5.0)：
+在可信的空目录打开终端，运行[已发布的 npm 包](https://www.npmjs.com/package/repospace/v/0.5.1)：
 
 ```bash
-npx repospace@0.5.0
+npx repospace@0.5.1
 ```
 
 保持终端开启，浏览器会自动打开本机 Studio（默认 `http://127.0.0.1:8766`）。首次启动不会自动共享任何目录。终端里的一次性登录链接和 Access Token **仅供本机使用，切勿贴给 AI 或发到截图里**。
 
-- **只检查环境，不启动 Studio**：`npx repospace@0.5.0 doctor --json`
-- **镜像源找不到这个版本**：用 `npx --registry=https://registry.npmjs.org/ repospace@0.5.0` 临时指定官方源。
+- **只检查环境，不启动 Studio**：`npx repospace@0.5.1 doctor --json`
+- **镜像源找不到这个版本**：用 `npx --registry=https://registry.npmjs.org/ repospace@0.5.1` 临时指定官方源。
 - **从源码启动**：下载或克隆本仓库，在根目录运行 `npm run up`。首次启动会安装依赖并构建 Studio。部署 Worker Relay 需要使用源码仓库。
 
 ### 可选：让 AI 帮你安全预检
@@ -69,34 +71,39 @@ npx repospace@0.5.0
 请先阅读 docs/AGENT_SETUP.md，按其中的安全约束检查当前机器的 Node.js 与 RepoSpace 运行环境，但不要读取任何令牌文件、不要打印密钥、不要自动修改客户端配置；预检完成后告诉我该在我自己的终端运行哪条启动命令。
 ```
 
-### 按你的客户端选择接入方式
+### 选择接入方式
 
-| 你想怎么用 | 在 Studio 里怎么选 | 验证与注意事项 |
+**Public MCP 目前在源码分支中。** 请用本分支的 `npm run up` 体验，并[部署或更新自己的 Worker Relay](docs/13-worker-relay.md#deploying-the-worker)。上面的 npm 0.5.1 仍使用原有客户端预设。
+
+| 接入方式 | 适合谁 | 操作 |
 | --- | --- | --- |
-| **本地 MCP 客户端**（Codex / Claude Code / Cursor） | **最短验证路径。** 选「**本地 MCP 客户端（`local-cli`）**」，默认仅本机 `127.0.0.1` 且无需开启 Agent Handoff。 | 先点 **显示明文** 解锁复制，按指引将裸令牌写入 `REPOSPACE_MCP_TOKEN_<端口>`；重启或轮换密钥后需更新。 |
-| **网页版 Gemini / AI Studio**（默认零公网、无需 DevMode） | 选「**Gemini Web / AI Studio（经 MCP-SuperAssistant）**」+ 仅本机 `127.0.0.1`。 | 核对第三方扩展权限后再安装；先点 **一键写入配置文件** 解锁 `2B` 代理；新对话先点 `MCP` 插入 **MCP Instructions**，核对路径后手动点 **Run**（必要时点 **Insert**）。详见[图文教程](docs/getting-started.zh-CN.md)。 |
-| **网页版 Gemini 官方自定义应用**（免扩展） | 选「**Gemini 官方 DevMode / Connected Apps**」+ [自托管 Worker Relay](docs/13-worker-relay.md#deploying-the-worker)（OAuth 2.1）。 | 依赖 Google 官方账号与地区条件（见下方演示说明），且需先在源码仓部署自己的 Cloudflare Worker Relay。 |
-| **ChatGPT 或其他远端 Streamable HTTP 客户端** | 选「**ChatGPT / 远端 Streamable HTTP MCP**」，搭配 Worker Relay、Quick Tunnel 或自建反向代理。 | 请先确认目标客户端账号支持远程 MCP 及对应的认证方式。 |
+| **Local** · 默认仅本机 | Codex、Claude Code、Cursor | 选择本地客户端，按提示设置 `REPOSPACE_MCP_TOKEN_<端口>`。重启或轮换密钥后更新令牌。 |
+| **Public** · 公网 MCP | Gemini、ChatGPT、Claude、Devin、Windsurf（经本机代理）等 | 确认自己的 Worker 地址，首次配对后复制同一个 HTTPS 项目 URL。每个客户端单独完成 OAuth 授权，可分别撤销。详见[免扩展接入](docs/getting-started.zh-CN.md#免扩展接入)。 |
+| **Extension** · 浏览器扩展 | 无需 DevMode 的 Gemini 网页版 / AI Studio | 保留仅本机，核对第三方扩展权限，写入配置后启动本机代理。详见[图文教程](docs/getting-started.zh-CN.md)。 |
+
+Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户端，直接在想用的客户端下达任务。它们共享项目权限，更改权限前请核对已授权客户端。Studio 新建与编辑仅保留这三种模式（**Local**、**Public**、**Extension**）；历史高级 Studio 项目会以只读方式保留原配置并支持原样启停，也可显式切换为上述三种模式。
 
 连接完成后，除了先用隔离样例验证“修改保存 → 两次读取 + 拦截 `.env`”，接入自己项目时也可以试试这个问题：
 
 > 这个项目从哪里启动？请找出入口文件和它最先调用的函数，附上文件路径和行号。
 
 <details>
-<summary>其他启动方式、命令行安全默认与中继部署</summary>
+<summary>其他启动方式、CLI 自动发现、高级命令行隧道与中继部署</summary>
 
 - **源码仓库中的启动脚本**：macOS / Linux 运行 `sh start.sh`；Windows 双击 `start.cmd` 或运行 `.\start.ps1`。指定端口且不自动开浏览器：`npm run up -- --port 8768 --no-open`。
-- **只读预检与无密钥启动**（`--no-secrets` 会隐藏终端凭据，与 `--no-open` 同用时无自动登录，适合自检；通过 `npx` 传 `--env-file` 时请用 `npx -- repospace@0.5.0 studio --env-file <path>`，防止外层 Node 抢先解析 `--env-file`）：
+- **只读预检与无密钥启动**（`--no-secrets` 会隐藏终端凭据，与 `--no-open` 同用时无自动登录，适合自检；通过 `npx` 传 `--env-file` 时请用 `npx -- repospace@0.5.1 studio --env-file <path>`，防止外层 Node 抢先解析 `--env-file`）：
   ```bash
-  npx repospace@0.5.0 doctor --json
-  npx repospace@0.5.0 studio --port 8766 --no-open --no-secrets
+  npx repospace@0.5.1 doctor --json
+  npx repospace@0.5.1 studio --port 8766 --no-open --no-secrets
   ```
-- **命令行管理项目**（强制显式 `--project-root`，默认 `read-only-strict`、仅回环 `127.0.0.1`、`--tunnel none`、拒绝未知参数；`start`/`status`/`rotate` 默认脱敏输出 `token: "REDACTED"`，仅显式传 `--show-token` 才显示明文且与 `--redact` 互斥；在 `_npx` 临时缓存路径运行时会禁用 `stdio` 导出并推荐托管 HTTP 或全局安装）：
+- **命令行管理项目与 Studio 自动发现**（强制显式 `--project-root`，默认 `read-only-strict`、仅回环 `127.0.0.1`、`--tunnel none`、拒绝未知参数；`start`/`status`/`rotate` 默认脱敏输出 `token: "REDACTED"`，仅显式传 `--show-token` 才显示明文且与 `--redact` 互斥；在 `_npx` 临时缓存路径运行时会禁用 `stdio` 导出并推荐托管 HTTP 或全局安装）：
   ```bash
-  npx repospace@0.5.0 bridge start --project-root /path/to/project
-  npx repospace@0.5.0 bridge status --project-root /path/to/project
-  npx repospace@0.5.0 bridge stop --project-root /path/to/project
+  npx repospace@0.5.1 bridge start --project-root /path/to/project
+  npx repospace@0.5.1 bridge status --project-root /path/to/project
+  npx repospace@0.5.1 bridge stop --project-root /path/to/project
   ```
+  - **Studio 自动发现**：在同用户默认状态目录下通过 CLI 启动成功的项目（包含 Local 模式）会自动出现在 Studio 中（带克制 `CLI` 徽章），支持查看真实运行状态/端口/权限、复制端点、审计与审批、停止、移除及显式切换为三种 Studio 模式（配置只读）。若同目录已有 Studio 项目，仅临时展示 CLI 运行参数，CLI 停止后自动恢复原保存配置。
+  - **高级 CLI 路径与状态隔离**：外部反向代理（`--tunnel external --public-base-url <https-url>`）、Cloudflare Quick Tunnel（`--tunnel cloudflare`）、远程静态 Bearer 模式 Worker Relay（`--tunnel worker-relay --relay-auth-mode bearer`）以及自定义命令/配置文件参数（`--exec-mode`、`--allowed-commands`、`--config`）继续由 CLI 完整支持（详见 [Linux 与高级隧道部署](docs/11-linux-server-tunnel.md)）。传入 `--state-dir <path>` 或设置 `REPOSPACE_STATE_DIR` 时与用户默认注册表完全隔离，不会写入 Studio 项目列表。
 - **固定公网地址（Worker Relay）**：需在源码仓库按 [Worker Relay 指南](docs/13-worker-relay.md) 运行 `npm run relay:deploy`。本地 Runner 主动出站连 Worker，无需本机入站端口。另见 [Linux 部署](docs/11-linux-server-tunnel.md)。
 
 </details>

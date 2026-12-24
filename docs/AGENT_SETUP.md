@@ -39,7 +39,7 @@ Choose one read-only health check. The npm command can download the package if i
 node bin/repospace.mjs doctor --json
 
 # Or from a trusted empty directory:
-npx --yes repospace@0.5.0 doctor --json
+npx --yes repospace@0.5.1 doctor --json
 ```
 
 Report back ONLY the allowlisted status fields from `doctor --json` (Node compatibility, prebuilt assets readiness, Windows native binding status if applicable, and optional `docker` / `cloudflared` presence).
@@ -69,21 +69,21 @@ To verify that Studio starts cleanly on loopback without exposing login tickets 
 
 ```bash
 # From a trusted empty directory:
-npx --yes repospace@0.5.0 studio --port 8766 --no-open --no-secrets
+npx --yes repospace@0.5.1 studio --port 8766 --no-open --no-secrets
 
 # Or from the built source checkout:
 node bin/repospace.mjs studio --port 8766 --no-open --no-secrets
 ```
 
-Alternatively, from a built source checkout, run a redacted CLI check against an **explicitly approved isolated directory** (defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, and `token: "REDACTED"`):
+Alternatively, from a built source checkout, run a redacted CLI check against an **explicitly approved isolated directory** (defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, and `token: "REDACTED"`). Pass `--state-dir` (or set `REPOSPACE_STATE_DIR`) during automated smoke checks so temporary checks stay isolated from the user's Studio project list (`~/.repospace/studio-projects.json`):
 
 ```bash
-node bin/repospace.mjs bridge start --project-root /path/to/approved-sample
-node bin/repospace.mjs bridge status --project-root /path/to/approved-sample
-node bin/repospace.mjs bridge stop --project-root /path/to/approved-sample
+node bin/repospace.mjs bridge start --project-root /path/to/approved-sample --state-dir /tmp/repospace-smoke-state
+node bin/repospace.mjs bridge status --project-root /path/to/approved-sample --state-dir /tmp/repospace-smoke-state
+node bin/repospace.mjs bridge stop --project-root /path/to/approved-sample --state-dir /tmp/repospace-smoke-state
 ```
 
-Stop any temporary test process once verified so no stray background process holds a port.
+Stop any temporary test process once verified so no stray background process holds a port. Note that CLI bridges launched **without** `--state-dir` / `REPOSPACE_STATE_DIR` under the user's default state directory automatically appear in Studio (tagged `CLI`, read-only config, with status/endpoint/audit/approvals/stop/remove and explicit conversion to Studio's three modes).
 
 ---
 
@@ -96,21 +96,22 @@ Give the user the exact command to run in **their own terminal** (outside the AI
 npm run up
 
 # Or from a trusted empty directory:
-npx repospace@0.5.0
+npx repospace@0.5.1
 
 # If passing --env-file via npx, include `--` so outer Node/npx does not intercept --env-file:
-npx -- repospace@0.5.0 studio --env-file /path/to/private-studio.env
+npx -- repospace@0.5.1 studio --env-file /path/to/private-studio.env
 ```
 
 > Note: When running from a transient `_npx` cache path, Studio disables `stdio` export and recommends hosted Streamable HTTP mode (or a stable global install). Worker Relay deployment (`npm run relay:deploy`) requires the source repository.
 
 Then guide the user through the 3-step verification in Studio:
 
-1. **Create an isolated sample project**: Click **Try Sample Project** (`试用示例项目`) in Studio to copy `examples/first-project/note.txt` into `~/.repospace/samples/first-project-*` under **Strict Read-Only** (`极致只读`) and **Loopback only (`127.0.0.1`)**.
-2. **Connect a client (human confirms credentials)**:
-   - **Shortest path — Local MCP (`local-cli`)**: Select `本地 MCP 客户端（Codex / Claude Code / Cursor 等）`, click **Reveal secrets** (`显示明文`) in Studio, export `REPOSPACE_MCP_TOKEN_<port>` in your own shell, and apply the generated client snippet only after reviewing it.
-   - **Gemini Web without DevMode**: Select `Gemini Web / AI Studio`, review the third-party Chrome extension permissions before installing, click **Write config file** (`一键写入配置文件`) first, run the unlocked `2B` proxy command in a second terminal, insert **MCP Instructions** in a new Gemini chat, and click **Run** manually after inspecting the tool path.
-   - **Gemini DevMode / Connected Apps**: Requires eligible account + self-hosted Cloudflare Worker Relay (`npm run relay:deploy` from the source repository — see [docs/13-worker-relay.md](13-worker-relay.md)).
+1. **Create an isolated sample project**: Click **Try Sample Project** (`试用隔离示例`) in Studio to copy `examples/first-project/note.txt` into `~/.repospace/samples/first-project-*` under **Strict Read-Only** (`极致只读`) and **Loopback only (`127.0.0.1`)**.
+2. **Connect a client (human confirms credentials — Studio supports 3 modes)**:
+   - **Shortest path — Local MCP (`local-cli`)**: Select **Local**, click **Reveal secrets** (`显示明文`) in Studio, export `REPOSPACE_MCP_TOKEN_<port>` in your own shell, and apply the generated client snippet only after reviewing it.
+   - **Public MCP (`public`, source checkout)** — use one project URL and separate OAuth grants for eligible Gemini, ChatGPT, Claude, Devin, Windsurf (via local proxy), and compatible clients. Requires an explicitly approved, self-hosted Cloudflare Worker Relay (`npm run relay:deploy` from the source repository — see [docs/13-worker-relay.md](docs/13-worker-relay.md)).
+   - **Extension (`gemini-superassistant`) — Gemini Web without DevMode**: Select **Extension**, review the third-party Chrome extension permissions before installing, click **Write config file** (`一键写入配置文件`) first, run the unlocked `2B` proxy command in a second terminal, insert **MCP Instructions** in a new Gemini chat, and click **Run** manually after inspecting the tool path.
+   - **Advanced CLI-only transports**: External reverse proxies (`--tunnel external --public-base-url`), Cloudflare Quick Tunnel (`--tunnel cloudflare`), and remote static Bearer relays (`--tunnel worker-relay --relay-auth-mode bearer`) are CLI-only paths (see [docs/11-linux-server-tunnel.md](docs/11-linux-server-tunnel.md)) and still require explicit human approval before enabling any public exposure.
 3. **Verify real behavior (not just "Studio opened")**:
    - Ask the connected client to call `read_file` on `note.txt` (expects the initial line).
    - Edit and save `note.txt` locally (no commit, no restart) and ask the client to call `read_file` again (expects the updated line).

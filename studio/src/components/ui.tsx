@@ -18,19 +18,19 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       destructive: "bg-destructive text-destructive-foreground shadow-xs hover:opacity-90"
     };
     const sizeClasses: Record<NonNullable<ButtonProps["size"]>, string> = {
-      default: "h-9 px-3.5 py-2 text-sm",
-      sm: "h-8 px-2.5 text-xs",
-      xs: "h-6.5 px-2 text-[11px]",
-      lg: "h-10 px-5 text-sm",
-      icon: "size-8 p-0",
-      "icon-sm": "size-7 p-0"
+      default: "h-10 px-4 py-2 text-sm",
+      sm: "h-9 px-3 text-sm",
+      xs: "h-8 px-2.5 text-xs",
+      lg: "h-11 px-5 text-base",
+      icon: "size-10 p-0",
+      "icon-sm": "size-8 p-0"
     };
     return (
       <button
         ref={ref}
         type={type}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap",
+          "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-[background-color,box-shadow,opacity,transform] active:translate-y-px cursor-pointer whitespace-nowrap",
           "[&_svg]:shrink-0",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
           "disabled:pointer-events-none disabled:opacity-45",
@@ -48,7 +48,7 @@ Button.displayName = "Button";
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("rounded-[10px] border border-border bg-card text-card-foreground", className)}
+      className={cn("studio-panel text-card-foreground", className)}
       {...props}
     />
   );
@@ -59,7 +59,7 @@ export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDiv
 }
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-  return <h2 className={cn("text-sm font-semibold tracking-tight text-foreground", className)} {...props} />;
+  return <h2 className={cn("text-base font-semibold tracking-tight text-foreground", className)} {...props} />;
 }
 
 export function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
@@ -111,7 +111,7 @@ export function Badge({
     <span
       style={{ ...toneTokenStyle(variant), ...style }}
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-xs font-medium leading-tight whitespace-nowrap",
         baseClass[variant],
         className
       )}
@@ -138,12 +138,15 @@ export function StatusDot({ tone = "neutral", className }: { tone?: StatusTone; 
   );
 }
 
-export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
-  ({ className, ...props }, ref) => (
+export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement> & {
+  controlSize?: "default" | "sm";
+}>(
+  ({ className, controlSize = "default", ...props }, ref) => (
     <input
       ref={ref}
       className={cn(
-        "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground",
+        "flex w-full min-w-0 rounded-md border border-input bg-card px-3 py-1.5 text-sm text-foreground",
+        controlSize === "sm" ? "h-9" : "h-10",
         "placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className
@@ -165,10 +168,10 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
       <select
         ref={ref}
         className={cn(
-          "w-full min-w-0 cursor-pointer appearance-none truncate rounded-md border border-input bg-background pl-3 pr-8 text-foreground",
+          "w-full min-w-0 cursor-pointer appearance-none truncate rounded-md border border-input bg-card pl-3 pr-8 text-sm text-foreground",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "disabled:cursor-not-allowed disabled:opacity-50",
-          controlSize === "sm" ? "h-7 text-xs" : "h-9 text-sm",
+          controlSize === "sm" ? "h-9" : "h-10",
           className
         )}
         {...props}
@@ -185,7 +188,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
 Select.displayName = "Select";
 
 export function Label({ className, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
-  return <label className={cn("text-xs font-medium leading-none text-foreground", className)} {...props} />;
+  return <label className={cn("text-sm font-medium leading-snug text-foreground", className)} {...props} />;
 }
 
 export type SegmentedOption<T extends string> = {
@@ -211,7 +214,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-md bg-secondary p-0.5", className)}
+      className={cn("inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-secondary p-1", className)}
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -223,7 +226,7 @@ export function SegmentedControl<T extends string>({
             title={option.title}
             onClick={() => onChange(option.value)}
             className={cn(
-              "inline-flex h-6 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium transition-colors",
+              "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
                 ? "bg-surface-elevated text-foreground shadow-xs ring-1 ring-border"
@@ -304,9 +307,9 @@ export function CodeBlock({
   const showToggle = collapsible && (overflowing || expanded);
 
   return (
-    <div className="code-surface overflow-hidden rounded-md border">
-      <div className="flex h-8 items-center justify-between gap-2 border-b border-code-border bg-code-header pl-3 pr-1">
-        <span className="min-w-0 truncate text-[11px] font-medium text-code-muted" title={title}>
+    <div className="code-surface overflow-hidden rounded-xl border">
+      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-code-border bg-code-header pl-3 pr-1">
+        <span className="min-w-0 py-1 text-xs font-medium text-code-muted [overflow-wrap:anywhere]" title={title}>
           {title}
         </span>
         <CopyButton
@@ -323,7 +326,7 @@ export function CodeBlock({
           ref={preRef}
           style={isCollapsed ? { maxHeight: `calc(${collapsedLines}lh + ${CODE_BLOCK_VERTICAL_PADDING})` } : undefined}
           className={cn(
-            "px-3.5 py-2.5 font-mono text-[12px] leading-5 text-code-foreground",
+            "px-3.5 py-2.5 font-mono text-xs leading-5 text-code-foreground",
             wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "scroll-area overflow-x-auto whitespace-pre",
             isCollapsed && (wrap ? "overflow-hidden" : "overflow-y-hidden")
           )}
@@ -341,7 +344,7 @@ export function CodeBlock({
           aria-controls={preId}
           onClick={() => setExpanded((prev) => !prev)}
           className={cn(
-            "flex h-7 w-full cursor-pointer items-center justify-center gap-1 border-t border-code-border text-[11px] font-medium text-code-muted transition-colors",
+            "flex h-7 w-full cursor-pointer items-center justify-center gap-1 border-t border-code-border text-xs font-medium text-code-muted transition-colors",
             "hover:bg-hover hover:text-code-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           )}
@@ -422,9 +425,9 @@ export function ModalDialog({
       }}
       className={cn("studio-modal", maxWidthClass)}
     >
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="studio-modal-header flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
         <div className="min-w-0">
-          <h1 id={titleId} className="text-[15px] font-semibold tracking-tight text-foreground">
+          <h1 id={titleId} className="text-xl font-semibold tracking-tight text-foreground">
             {title}
           </h1>
           {description && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>}
@@ -439,9 +442,9 @@ export function ModalDialog({
           <X className="size-4" aria-hidden="true" />
         </Button>
       </div>
-      <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+      <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
       {footer && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-5 py-3 sm:px-6">
           {footer}
         </div>
       )}

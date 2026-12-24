@@ -42,6 +42,7 @@ describe("deploy_relay.mjs helpers", () => {
       noSecrets: false,
       rotateSecrets: false,
       disableConsole: false,
+      desktopOAuth: false,
       saveStudioEnv: false,
       showSecrets: false,
       secretsOut: undefined,
@@ -161,6 +162,9 @@ describe("deploy_relay.mjs helpers", () => {
 
   it("builds wrangler deploy arguments cleanly without mutating wrangler.toml", () => {
     expect(buildWranglerDeployArgs({})).toEqual(["deploy"]);
+    expect(buildWranglerDeployArgs(parseRelayDeployArgs(["--desktop-oauth"]))).toEqual([
+      "deploy", "--var", "RELAY_OAUTH_ALLOW_LOOPBACK_REDIRECTS:true"
+    ]);
     expect(
       buildWranglerDeployArgs({
         name: "custom-relay",

@@ -1,8 +1,17 @@
+export type StudioAccessMode = "local-cli" | "public" | "gemini-superassistant";
+
 export type ClientPreset =
-  | "gemini-superassistant"
+  | StudioAccessMode
   | "gemini-devmode"
-  | "local-cli"
   | "chatgpt";
+
+export type ManagedBy = "studio" | "cli";
+
+export type CliLaunchMeta = {
+  explicitPreset?: ClientPreset;
+  unrestorableFlags: string[];
+  canRestartInStudio: boolean;
+};
 
 export type SafetyMode =
   | "read-only-sandbox"
@@ -107,7 +116,7 @@ export function setHandoffPolicy(projectId: string, policy: HandoffPolicy): Prom
   return apiRequest(handoffUrl(projectId, "/policy"), { method: "POST", body: JSON.stringify(policy) });
 }
 
-export type TunnelMode = "none" | "cloudflare" | "worker-relay" | "external";
+export type TunnelMode = "none" | "local" | "cloudflare" | "worker-relay" | "external";
 export type RelayAuthMode = "bearer" | "oauth";
 export type SessionMode = "auto" | "stateful" | "stateless";
 export type ToolProfile = "full" | "compact";
@@ -150,6 +159,7 @@ export type BridgeConfigSummary = {
 };
 
 export type BridgeStatusSnapshot = {
+  toolCallCount?: number;
   running: boolean;
   legacyBridge?: true;
   runtimePid?: number;
@@ -167,6 +177,8 @@ export type BridgeStatusSnapshot = {
   configPath?: string;
   clientPreset?: ClientPreset;
   safetyMode?: SafetyMode;
+  managedBy?: ManagedBy;
+  cliMeta?: CliLaunchMeta;
   codexHandoffEnabled?: boolean;
   extensionsEnabled?: boolean;
   hostMcpEnabled?: boolean;
@@ -243,6 +255,10 @@ export type StudioProject = {
   name: string;
   projectRoot: string;
   port: number;
+  savedPort?: number;
+  managedBy: ManagedBy;
+  cliRuntimeOverride?: boolean;
+  cliMeta?: CliLaunchMeta;
   clientPreset: ClientPreset;
   safetyMode: SafetyMode;
   handoffAgents?: AgentPaths;
@@ -263,6 +279,7 @@ export type StudioProject = {
   updatedAt: string;
   status: BridgeStatusSnapshot;
   auditSummary: {
+    latestAt?: string;
     total: number;
     allowed: number;
     denied: number;
@@ -270,6 +287,7 @@ export type StudioProject = {
 };
 
 export type StartBridgePayload = {
+  expectedProjectUpdatedAt?: string;
   handoffAgents?: AgentPaths;
   projectRoot: string;
   clientPreset: ClientPreset;
@@ -398,6 +416,16 @@ export function updateProjectApi(
   return apiRequest(`/api/projects/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(patch)
+  });
+}
+
+export function convertProjectModeApi(
+  id: string,
+  convertToStudioMode: StudioAccessMode
+): Promise<{ project: StudioProject }> {
+  return apiRequest(`/api/projects/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ convertToStudioMode })
   });
 }
 
@@ -564,7 +592,11 @@ export function fetchRelayOAuthStatusApi(
 }
 
 export function createRelayStaticOAuthClientApi(
-  payload: RelayOAuthAdminPayload & { clientName?: string; allowVertexRedirect?: boolean }
+  payload: RelayOAuthAdminPayload & {
+    clientName?: string;
+    redirectUris?: string[];
+    allowVertexRedirect?: boolean;
+  }
 ): Promise<{ client: RelayStaticOAuthClientCreated }> {
   return apiRequest("/api/relay/oauth/static-client", {
     method: "POST",

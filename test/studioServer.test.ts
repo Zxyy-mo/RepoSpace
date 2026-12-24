@@ -78,7 +78,7 @@ describe("Local Setup Studio server & security boundaries", () => {
       tunnel: "none", host: "127.0.0.1", safetyMode: "read-only-strict"
     });
     expect(presetFormPatch("chatgpt", "local-cli")).toMatchObject({ tunnel: "none" });
-    expect(presetFormPatch("local-cli", "chatgpt")).toMatchObject({ tunnel: "worker-relay" });
+    expect(presetFormPatch("local-cli", "public")).toMatchObject({ tunnel: "worker-relay", relayAuthMode: "oauth" });
     const project = await registry.add({ projectRoot, clientPreset: "local-cli" }, 8766);
     expect(project).toMatchObject({ tunnel: "none", safetyMode: "read-only-strict" });
     await registry.update(project.id, { clientPreset: "gemini-devmode" }, 8766);
@@ -87,6 +87,26 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(remote.tunnel).toBe("worker-relay");
     expect((await registry.upsertByRoot({ projectRoot, clientPreset: "local-cli" }, 8766)).tunnel).toBe("none");
     expect((await registry.upsertByRoot({ projectRoot: await makeTempDir("local-cli-new-"), clientPreset: "local-cli" }, 8766)).tunnel).toBe("none");
+  });
+
+  it("keeps Public MCP opt-in, read-only by default, and bound to Worker Relay OAuth", async () => {
+    const registry = new StudioProjectRegistry(path.join(await makeTempDir("public-reg-"), "projects.json"));
+    const projectRoot = await makeTempDir("public-mcp-");
+    const expected = { clientPreset: "public", tunnel: "worker-relay", relayAuthMode: "oauth", safetyMode: "read-only-strict" };
+    expect(applyPresetDefaults({ clientPreset: "public" })).toMatchObject({
+      ...expected, host: "127.0.0.1", allowExec: false, toolProfile: "full"
+    });
+    const project = await registry.add({ projectRoot, clientPreset: "public" }, 8766);
+    expect(project).toMatchObject(expected);
+    expect(project.allowedOrigins).toEqual(expect.arrayContaining([
+      "https://claude.ai", "https://app.devin.ai", "https://gemini.google.com", "https://chatgpt.com"
+    ]));
+    await expect(registry.update(project.id, { tunnel: "cloudflare" }, 8766)).rejects.toThrow("Public MCP requires");
+    await expect(registry.upsertByRoot({ projectRoot, relayAuthMode: "bearer" }, 8766)).rejects.toThrow("Public MCP requires");
+    expect(await registry.findById(project.id)).toMatchObject(expected);
+    expect(await registry.update(project.id, { clientPreset: "chatgpt" }, 8766)).toMatchObject({ relayAuthMode: "bearer" });
+    expect(await registry.upsertByRoot({ projectRoot, clientPreset: "public" }, 8766)).toMatchObject(expected);
+    expect(await registry.update(project.id, { clientPreset: "local-cli" }, 8766)).toMatchObject({ tunnel: "none" });
   });
 
   it("generates client-specific local HTTP configs without storing a secret in them", async () => {
@@ -150,7 +170,7 @@ describe("Local Setup Studio server & security boundaries", () => {
 
   it("resets the Studio form's preset-controlled settings only when the preset changes", () => {
     expect(presetFormPatch("gemini-superassistant", "gemini-superassistant")).toBeUndefined();
-    expect(presetFormPatch("gemini-superassistant", "gemini-devmode")).toMatchObject({
+    expect(presetFormPatch("gemini-superassistant", "public")).toMatchObject({
       toolProfile: "full",
       toolResultMode: "text-and-structured",
       sessionMode: "auto",
@@ -396,7 +416,7 @@ describe("Local Setup Studio server & security boundaries", () => {
       snippets: { superAssistantStdioConfig: string; superAssistantHttpConfig: string };
     };
     expect(started.status.running).toBe(true);
-    expect(started.status).toMatchObject({ configSummary: { auditEnabled: false } });
+    expect(started.status).toMatchObject({ configSummary: { auditEnabled: false }, toolCallCount: 0 });
     expect(started.snippets).not.toHaveProperty("superAssistantProxyCommand");
     expect(started.status.token).toBeTruthy();
     expect(started.status.toolNames).toHaveLength(6);
@@ -433,6 +453,14 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(mcpResp.status).toBe(200);
     const rawMcpText = await mcpResp.text();
     expect(rawMcpText).toContain("# Demo Project");
+    // Live feedback must work without enabling strict mode audit logging.
+    await vi.waitFor(async () => {
+      const response = await fetch(`${studio!.url}/api/projects`, { headers: authHeaders });
+      expect(await response.json()).toMatchObject({ projects: [{
+        status: { toolCallCount: 1, configSummary: { auditEnabled: false } },
+        auditSummary: { total: 0 }
+      }] });
+    });
 
     // Export SuperAssistant config to the managed project state directory
     const exportResp = await fetch(`${studio.url}/api/snippets/export`, {
@@ -1596,13 +1624,11 @@ describe("Local Setup Studio server & security boundaries", () => {
         headers,
         body: JSON.stringify({
           projectRoot: projectDir,
-          clientPreset: "gemini-devmode",
+          clientPreset: "public",
           safetyMode: "read-only-strict",
-          tunnel: "worker-relay",
           port: bridgePort,
           relayBaseUrl: fakeRelayUrl,
           relayConnectorId: "gemini-proj",
-          relayAuthMode: "oauth",
           relayAdminToken: "test-relay-admin-secret",
           approveRelayBaseUrl: true
         })
@@ -1663,6 +1689,18 @@ describe("Local Setup Studio server & security boundaries", () => {
       expect(exportReject.status).toBe(400);
 
       // Verify Studio Relay OAuth admin endpoints
+      for (const callback of ["http://client.example/callback", "https://*.example/cb", "https://user@client.example/cb",
+        "https://client.example/cb#fragment", "https:client.example/cb"]) {
+        const invalid = await fetch(`${studio.url}/api/relay/oauth/static-client`, {
+          method: "POST", headers,
+          body: JSON.stringify({
+            projectRoot: projectDir, relayBaseUrl: fakeRelayUrl, approveRelayBaseUrl: true,
+            relayAdminToken: "test-relay-admin-secret", redirectUris: [callback]
+          })
+        });
+        expect(invalid.status).toBe(400);
+      }
+      expect(adminRequests.some(call => call.url.endsWith("/oauth-client"))).toBe(false);
       const createClientResp = await fetch(`${studio.url}/api/relay/oauth/static-client`, {
         method: "POST",
         headers,
@@ -1671,10 +1709,14 @@ describe("Local Setup Studio server & security boundaries", () => {
           relayBaseUrl: fakeRelayUrl,
           relayAdminToken: "test-relay-admin-secret",
           approveRelayBaseUrl: true,
-          clientName: "Gemini Manual"
+          clientName: "Manual MCP",
+          redirectUris: ["https://client.example/callback"]
         })
       });
       expect(createClientResp.status).toBe(201);
+      expect(adminRequests.find(call => call.url.endsWith("/oauth-client"))?.body).toMatchObject({
+        redirectUris: ["https://client.example/callback"]
+      });
       const createClientJson = (await createClientResp.json()) as {
         client: { clientId: string; clientSecret: string };
       };

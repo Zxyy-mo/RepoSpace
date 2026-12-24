@@ -1,10 +1,12 @@
-# RepoSpace · Per-Project Local Code Search MCP Server
+# RepoSpace — Let Web AI Drive Your Local Coding Workflow.
 
 **English** · [简体中文](README.zh-CN.md)
 
-**A scoped, read-only-by-default local MCP server for code search.** Let local MCP clients or web AI (Gemini, ChatGPT) search and read specific local folders — including uncommitted changes you just saved — with no general-purpose host shell, no desktop GUI control, and an optional offline Docker sandbox.
+**Let Gemini and ChatGPT read local projects directly, and call Codex, Claude Code, and Antigravity to write code, run tests, and complete tasks. Authorized per project, read-only by default, with local approval for sensitive actions.**
 
-- **Try it now:** Run `npx repospace@0.5.0` in a trusted empty folder, then click **Try Sample Project**. No clone or build required.
+> **Scope & permission note**: New projects start in **Strict Read-Only** with no write or command access. Local agents (Codex, Claude Code, Antigravity) must be **installed separately, configured per project, and explicitly enabled** via **Sandbox + Local Agent Handoff**. Permissions differ by mode: Docker Sandbox runs commands on a filtered, offline copy; Agent Handoff supports local approval for sensitive actions (subject to Studio policy and each agent's own rules — not every action prompts); Direct Workspace Edit writes directly without per-edit confirmation. RepoSpace never exposes a general-purpose host shell or desktop GUI remote control.
+
+- **Try it now:** Run `npx repospace@0.5.1` in a trusted empty folder, then click **Try Isolated Sample** (`试用隔离示例`). No clone or build required.
 - **[Beginner guide (简体中文)](docs/getting-started.zh-CN.md)** · **[Agent-assisted setup (AGENT_SETUP.md)](docs/AGENT_SETUP.md)** · **[Quick start](#quick-start)** · **[Architecture](#architecture)** · **[Security boundaries](#what-leaves-your-machine)**
 
 ![A web AI asks where the app starts. RepoSpace checks access locally, returns allowed code and blocks .env.](docs/assets/repospace-en.svg)
@@ -49,16 +51,16 @@ Requires Node.js **22.18+ (22.x), 24.x, or 26.x** and npm.
 
 ### Start Studio with npx
 
-Open a terminal in a trusted empty folder and run the [published npm package](https://www.npmjs.com/package/repospace/v/0.5.0):
+Open a terminal in a trusted empty folder and run the [published npm package](https://www.npmjs.com/package/repospace/v/0.5.1):
 
 ```bash
-npx repospace@0.5.0
+npx repospace@0.5.1
 ```
 
 Keep the terminal open. Studio opens in your browser (default `http://127.0.0.1:8766`). No folder is shared until you select one. Keep the one-time sign-in link and Access Token private.
 
-- **Check your setup without starting Studio:** `npx repospace@0.5.0 doctor --json`
-- **If your registry mirror can't find this version:** `npx --registry=https://registry.npmjs.org/ repospace@0.5.0`
+- **Check your setup without starting Studio:** `npx repospace@0.5.1 doctor --json`
+- **If your registry mirror can't find this version:** `npx --registry=https://registry.npmjs.org/ repospace@0.5.1`
 - **Run from source:** Clone or download this repository and run `npm run up` at its root. The first launch installs dependencies and builds Studio. Use the source checkout to deploy Worker Relay.
 
 ### Optional: Ask an agent to check your setup
@@ -69,34 +71,39 @@ From a checkout of this repository, give this prompt to Claude Code, Codex, or G
 Read docs/AGENT_SETUP.md and follow its safety rules to verify Node.js and RepoSpace readiness on this machine. Do not read any token or state files, do not print secrets, and do not modify client configs automatically; report the exact command I should run in my own terminal.
 ```
 
-### Choose your client route
+### Choose a connection mode
 
-| If you use | Choose in Studio | Verification & notes |
+**Public MCP is available in this source checkout.** Run `npm run up` here and [deploy or update your Worker Relay](docs/13-worker-relay.md#deploying-the-worker). The published npm 0.5.1 package still uses the previous client presets.
+
+| Mode | Clients | How to connect |
 | --- | --- | --- |
-| **Local MCP client** (Codex, Claude Code, Cursor) | **Shortest verification path.** Choose **Local MCP Client (`local-cli`)**, which defaults to loopback `127.0.0.1` with no Agent Handoff needed. | Click **Reveal secrets** before copying tokens or snippets, export `REPOSPACE_MCP_TOKEN_<port>`, and update it after restart or token rotation. |
-| **Gemini Web / AI Studio** (local-only, no DevMode required) | Choose **Gemini Web / AI Studio (via MCP-SuperAssistant)** + loopback `127.0.0.1`. | Review the third-party Chrome extension permissions first; click **Write config file** before copying the `2B` proxy command; insert **MCP Instructions** in new chats and click **Run** manually. See the [illustrated guide (简体中文)](docs/getting-started.zh-CN.md). |
-| **Gemini Custom Apps / DevMode** (no extension) | Choose **Gemini DevMode / Connected Apps** + [self-hosted Worker Relay](docs/13-worker-relay.md#deploying-the-worker) (OAuth 2.1). | Subject to Google's account/region/language eligibility and requires deploying your own Cloudflare Worker from the source repository. |
-| **ChatGPT or another remote Streamable HTTP MCP client** | Choose **ChatGPT / Remote Streamable HTTP MCP** with Worker Relay, Quick Tunnel, or your own reverse proxy. | Verify that your client plan supports remote MCP and the selected auth method. |
+| **Local** · default | Codex, Claude Code, Cursor | Use the loopback endpoint and set `REPOSPACE_MCP_TOKEN_<port>` in the client environment. Update it after a restart or rotation. |
+| **Public** · remote MCP | Gemini, ChatGPT, Claude, Devin, Windsurf (via a local proxy) and other compatible clients | Confirm your Worker origin and pair the project. Copy [one HTTPS project URL](docs/13-worker-relay.md#public-mcp) into each client. Approve or revoke each OAuth grant separately. |
+| **Extension** · local proxy | Gemini Web / AI Studio without DevMode | Review the third-party extension permissions, write the configuration and start the local proxy. See the [illustrated guide in Chinese](docs/getting-started.zh-CN.md). |
+
+Public starts read-only. The URL alone grants no access. Clients share the project's permission policy, so review active grants before changing it. Studio creation and editing focus exclusively on these three modes (**Local**, **Public**, and **Extension**); historical Studio projects keep their saved configuration (read-only, as-is start/stop) and can be explicitly converted to any of the three Studio modes.
 
 After verifying two reads + `.env` denial on the isolated sample, try this prompt on your own repository:
 
 > Where does this app start? Find the entry point and the first function it calls. Include file paths and line numbers.
 
 <details>
-<summary>Other launch options, hardened CLI defaults and Worker Relay deployment</summary>
+<summary>Other launch options, CLI auto-discovery, advanced CLI tunnels and Worker Relay deployment</summary>
 
 - **Platform launchers (source checkout)**: Run `sh start.sh` on macOS/Linux, or double-click `start.cmd` / run `.\start.ps1` on Windows. Custom port without auto-opening browser: `npm run up -- --port 8768 --no-open`.
-- **Read-only diagnostics & secret-free Studio output** (`--no-secrets` suppresses terminal credentials and disables auto sign-in when paired with `--no-open`; when passing `--env-file` through `npx`, use `npx -- repospace@0.5.0 studio --env-file <path>` so outer Node does not intercept `--env-file`):
+- **Read-only diagnostics & secret-free Studio output** (`--no-secrets` suppresses terminal credentials and disables auto sign-in when paired with `--no-open`; when passing `--env-file` through `npx`, use `npx -- repospace@0.5.1 studio --env-file <path>` so outer Node does not intercept `--env-file`):
   ```bash
-  npx repospace@0.5.0 doctor --json
-  npx repospace@0.5.0 studio --port 8766 --no-open --no-secrets
+  npx repospace@0.5.1 doctor --json
+  npx repospace@0.5.1 studio --port 8766 --no-open --no-secrets
   ```
-- **Hardened CLI management** (requires explicit `--project-root`, defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, rejects unknown flags; `start`/`status`/`rotate` default to redacted `token: "REDACTED"`, print plaintext only with `--show-token`, and treat `--redact` and `--show-token` as mutually exclusive; transient `_npx` paths disable `stdio` export and recommend hosted HTTP or a global install):
+- **Hardened CLI management & Studio auto-discovery** (requires explicit `--project-root`, defaults to `read-only-strict`, loopback `127.0.0.1`, `--tunnel none`, rejects unknown flags; `start`/`status`/`rotate` default to redacted `token: "REDACTED"`, print plaintext only with `--show-token`, and treat `--redact` and `--show-token` as mutually exclusive; transient `_npx` paths disable `stdio` export and recommend hosted HTTP or a global install):
   ```bash
-  npx repospace@0.5.0 bridge start --project-root /path/to/project
-  npx repospace@0.5.0 bridge status --project-root /path/to/project
-  npx repospace@0.5.0 bridge stop --project-root /path/to/project
+  npx repospace@0.5.1 bridge start --project-root /path/to/project
+  npx repospace@0.5.1 bridge status --project-root /path/to/project
+  npx repospace@0.5.1 bridge stop --project-root /path/to/project
   ```
+  - **Studio auto-discovery**: Projects started via CLI under the default user state directory automatically appear in Studio (tagged `CLI`) with live status, copyable endpoints, audit/approvals, stop/remove, read-only configuration, and explicit conversion to Studio's three modes. If a Studio project already exists for that directory, Studio displays the live CLI parameters temporarily and restores the untouched saved Studio configuration once the CLI bridge stops.
+  - **Advanced CLI-only transports & isolation**: External reverse proxies (`--tunnel external --public-base-url <https-url>`), Cloudflare Quick Tunnel (`--tunnel cloudflare`), remote static Bearer Worker Relay (`--tunnel worker-relay --relay-auth-mode bearer`), and custom execution flags (`--exec-mode`, `--allowed-commands`, `--config`) remain fully supported via the CLI (see [docs/11-linux-server-tunnel.md](docs/11-linux-server-tunnel.md)). Pass `--state-dir <path>` or set `REPOSPACE_STATE_DIR` to run an isolated CLI bridge without registering it in Studio.
 - **Stable public URL (Worker Relay)**: Deploy from the source repository with `npm run relay:deploy` per [docs/13-worker-relay.md](docs/13-worker-relay.md). The local runner connects outbound to your Worker with no inbound port on your machine. See also [Linux deployment](docs/11-linux-server-tunnel.md).
 
 </details>

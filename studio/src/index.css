@@ -1,5 +1,22 @@
 @import "tailwindcss";
 
+/* Ship just the Latin variable faces. CJK uses the platform's native UI family. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-sidebar: var(--sidebar);
@@ -31,47 +48,56 @@
   --color-code-muted: var(--code-muted);
   --color-code-header: var(--code-header);
   --color-code-border: var(--code-border);
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
+  --radius: 0.375rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
   --radius-xl: 0.75rem;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --radius-2xl: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.4;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
 }
 
 :root {
   color-scheme: light dark;
 
-  --bg-light: #fcfcfd;
+  --bg-light: #fafafb;
   --bg-dark: #101114;
-  --sidebar-light: #f6f6f7;
-  --sidebar-dark: #0c0d0f;
+  --sidebar-light: #f3f4f6;
+  --sidebar-dark: #0c0d10;
   --card-light: #ffffff;
-  --card-dark: #16171b;
+  --card-dark: #191b20;
   --fg-light: #1a1a1e;
   --fg-dark: #ededf0;
   --primary-light: #1a1a1e;
   --primary-dark: #ededf0;
-  --primary-fg-light: #fcfcfd;
+  --primary-fg-light: #fafafb;
   --primary-fg-dark: #101114;
   --secondary-light: #f2f2f4;
-  --secondary-dark: #1d1e23;
+  --secondary-dark: #22252c;
   --secondary-fg-light: #26262b;
   --secondary-fg-dark: #dcdce0;
   --muted-light: #f2f2f4;
   --muted-dark: #1a1b1f;
-  --muted-fg-light: #6e6e78;
-  --muted-fg-dark: #8a8b94;
-  --border-light: rgb(0 0 0 / 0.08);
-  --border-dark: rgb(255 255 255 / 0.07);
-  --input-light: rgb(0 0 0 / 0.28);
-  --input-dark: rgb(255 255 255 / 0.16);
+  --muted-fg-light: #63636d;
+  --muted-fg-dark: #aeb1bd;
+  --border-light: rgb(0 0 0 / 0.095);
+  --border-dark: rgb(255 255 255 / 0.115);
+  --input-light: rgb(0 0 0 / 0.18);
+  --input-dark: rgb(255 255 255 / 0.22);
   --ring-light: #3b82f6;
   --ring-dark: #60a5fa;
   --destructive-light: #dc2626;
   --destructive-dark: #ef4444;
   --surface-elevated-light: #ffffff;
-  --surface-elevated-dark: #202127;
+  --surface-elevated-dark: #262931;
   --hover-light: rgb(0 0 0 / 0.04);
   --hover-dark: rgb(255 255 255 / 0.04);
   --selected-light: rgb(0 0 0 / 0.065);
@@ -85,18 +111,18 @@
   --status-neutral-light: #a1a1aa;
   --status-neutral-dark: #5c5d66;
   --scrollbar-thumb-light: rgb(0 0 0 / 0.18);
-  --scrollbar-thumb-dark: rgb(255 255 255 / 0.16);
+  --scrollbar-thumb-dark: rgb(255 255 255 / 0.22);
   --scrollbar-thumb-hover-light: rgb(0 0 0 / 0.32);
   --scrollbar-thumb-hover-dark: rgb(255 255 255 / 0.28);
   --code-bg-light: #f6f7f9;
-  --code-bg-dark: #0b0d12;
+  --code-bg-dark: #111318;
   --code-fg-light: #1f2328;
   --code-fg-dark: #e4e4e7;
   --code-muted-light: #646a76;
   --code-muted-dark: #8b8f9a;
   --code-header-light: #eff1f4;
-  --code-header-dark: #10131a;
-  --code-border-light: rgb(0 0 0 / 0.08);
+  --code-header-dark: #202329;
+  --code-border-light: rgb(0 0 0 / 0.095);
   --code-border-dark: rgb(255 255 255 / 0.08);
 
   --background: var(--bg-light);
@@ -144,6 +170,26 @@
   --badge-danger-bg: #fef2f2;
   --badge-danger-fg: #b91c1c;
   --badge-danger-border: #fecaca;
+
+  --cli-surface-bg-light: rgba(181, 152, 99, 0.07);
+  --cli-surface-bg-dark: rgba(212, 184, 128, 0.065);
+  --cli-surface-bg-selected-light: rgba(181, 152, 99, 0.135);
+  --cli-surface-bg-selected-dark: rgba(212, 184, 128, 0.125);
+  --cli-surface-border-light: rgba(170, 141, 88, 0.42);
+  --cli-surface-border-dark: rgba(212, 184, 128, 0.34);
+  --cli-badge-bg-light: rgba(181, 152, 99, 0.14);
+  --cli-badge-bg-dark: rgba(212, 184, 128, 0.13);
+  --cli-badge-fg-light: #7c6334;
+  --cli-badge-fg-dark: #dcc393;
+  --cli-badge-border-light: rgba(170, 141, 88, 0.45);
+  --cli-badge-border-dark: rgba(212, 184, 128, 0.36);
+
+  --cli-surface-bg: var(--cli-surface-bg-light);
+  --cli-surface-bg-selected: var(--cli-surface-bg-selected-light);
+  --cli-surface-border: var(--cli-surface-border-light);
+  --cli-badge-bg: var(--cli-badge-bg-light);
+  --cli-badge-fg: var(--cli-badge-fg-light);
+  --cli-badge-border: var(--cli-badge-border-light);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -191,6 +237,12 @@
     --badge-danger-bg: rgba(239, 68, 68, 0.15);
     --badge-danger-fg: #fca5a5;
     --badge-danger-border: rgba(239, 68, 68, 0.32);
+    --cli-surface-bg: var(--cli-surface-bg-dark);
+    --cli-surface-bg-selected: var(--cli-surface-bg-selected-dark);
+    --cli-surface-border: var(--cli-surface-border-dark);
+    --cli-badge-bg: var(--cli-badge-bg-dark);
+    --cli-badge-fg: var(--cli-badge-fg-dark);
+    --cli-badge-border: var(--cli-badge-border-dark);
   }
 }
 
@@ -247,6 +299,12 @@
     --badge-danger-bg: rgba(239, 68, 68, 0.15);
     --badge-danger-fg: #fca5a5;
     --badge-danger-border: rgba(239, 68, 68, 0.32);
+    --cli-surface-bg: var(--cli-surface-bg-dark);
+    --cli-surface-bg-selected: var(--cli-surface-bg-selected-dark);
+    --cli-surface-border: var(--cli-surface-border-dark);
+    --cli-badge-bg: var(--cli-badge-bg-dark);
+    --cli-badge-fg: var(--cli-badge-fg-dark);
+    --cli-badge-border: var(--cli-badge-border-dark);
   }
 
   :root:has(> head > meta[name="color-scheme"][content="light"]) {
@@ -293,6 +351,12 @@
     --badge-danger-bg: #fef2f2;
     --badge-danger-fg: #b91c1c;
     --badge-danger-border: #fecaca;
+    --cli-surface-bg: var(--cli-surface-bg-light);
+    --cli-surface-bg-selected: var(--cli-surface-bg-selected-light);
+    --cli-surface-border: var(--cli-surface-border-light);
+    --cli-badge-bg: var(--cli-badge-bg-light);
+    --cli-badge-fg: var(--cli-badge-fg-light);
+    --cli-badge-border: var(--cli-badge-border-light);
   }
 }
 
@@ -341,6 +405,12 @@
     --badge-danger-bg: light-dark(#fef2f2, rgba(239, 68, 68, 0.15));
     --badge-danger-fg: light-dark(#b91c1c, #fca5a5);
     --badge-danger-border: light-dark(#fecaca, rgba(239, 68, 68, 0.32));
+    --cli-surface-bg: light-dark(var(--cli-surface-bg-light), var(--cli-surface-bg-dark));
+    --cli-surface-bg-selected: light-dark(var(--cli-surface-bg-selected-light), var(--cli-surface-bg-selected-dark));
+    --cli-surface-border: light-dark(var(--cli-surface-border-light), var(--cli-surface-border-dark));
+    --cli-badge-bg: light-dark(var(--cli-badge-bg-light), var(--cli-badge-bg-dark));
+    --cli-badge-fg: light-dark(var(--cli-badge-fg-light), var(--cli-badge-fg-dark));
+    --cli-badge-border: light-dark(var(--cli-badge-border-light), var(--cli-badge-border-dark));
   }
 }
 
@@ -354,6 +424,7 @@
   }
 
   html {
+    accent-color: var(--foreground);
     overscroll-behavior: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -422,12 +493,12 @@
   dialog.studio-modal {
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius-2xl);
     background-color: var(--card);
     color: var(--foreground);
     box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.32);
-    max-inline-size: min(44rem, calc(100vw - 2rem));
-    inline-size: 100%;
+    max-inline-size: 44rem;
+    inline-size: calc(100vw - 2rem);
     max-block-size: calc(100dvh - 3rem);
     margin: auto;
   }
@@ -435,6 +506,15 @@
   dialog.studio-modal[open] {
     display: flex;
     flex-direction: column;
+  }
+
+  @media (height < 30rem) {
+    dialog.studio-modal {
+      max-block-size: calc(100dvh - 1rem);
+    }
+    .studio-modal-header p, .setup-footer-summary {
+      display: none;
+    }
   }
 
   dialog.studio-modal:modal,
@@ -473,6 +553,8 @@
   }
 
   .studio-toast {
+    max-height: 7rem;
+    overflow-y: auto;
     animation: studio-toast-in 160ms ease-out;
   }
 
@@ -534,6 +616,42 @@
 
   .code-fade {
     background-image: linear-gradient(to bottom, transparent, var(--code-bg));
+  }
+
+  /* Restrained champagne-gold accent strictly for CLI-managed projects */
+  .cli-sidebar-item {
+    border: 1px solid var(--cli-surface-border);
+    background-color: var(--cli-surface-bg);
+  }
+
+  .cli-sidebar-item:hover {
+    background-color: var(--cli-surface-bg-selected);
+  }
+
+  .cli-sidebar-item[aria-current="page"] {
+    background-color: var(--cli-surface-bg-selected);
+  }
+
+  .cli-header-bar {
+    background-color: var(--cli-surface-bg);
+    border-bottom: 1px solid var(--cli-surface-border);
+    box-shadow: inset 0 1px 0 var(--cli-surface-border);
+  }
+
+  .cli-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--cli-badge-border);
+    background-color: var(--cli-badge-bg);
+    color: var(--cli-badge-fg);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1.2;
+    padding: 1px 5px;
+    white-space: nowrap;
   }
 }
 
@@ -630,5 +748,58 @@
 
   .audit-table-wrapper td[data-col="duration"] {
     grid-area: duration;
+  }
+}
+
+@layer components {
+  .workspace-illustration {
+    position: relative;
+    width: min(100%, 33rem);
+    margin-inline: auto;
+  }
+
+  .studio-grid::before,
+  .workspace-illustration::before {
+    content: "";
+    position: absolute;
+    inset: -20% -18%;
+    background: radial-gradient(circle, var(--input) 0.85px, transparent 1px) center / 16px 16px;
+    mask-image: radial-gradient(ellipse, black 12%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .studio-grid::before {
+    inset: 0;
+    background-size: 14px 14px;
+    mask-image: radial-gradient(ellipse 68% 50% at 50% 28%, #000b 25%, transparent 100%);
+  }
+
+  .diagram-shadow {
+    filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.06)) drop-shadow(0 10px 12px rgb(0 0 0 / 0.07));
+  }
+
+  .studio-width {
+    width: 100%;
+    max-width: 58rem;
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 4vw, 2rem);
+  }
+
+  .studio-page {
+    padding-block: clamp(1.25rem, 3vw, 2rem);
+  }
+
+  .studio-panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2xl);
+    box-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 8px 24px -14px rgb(0 0 0 / .12),
+                inset 0 1px rgb(255 255 255 / .04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-app-shell *, .studio-app-shell *::before, .studio-app-shell *::after {
+    transition-duration: 0s;
   }
 }

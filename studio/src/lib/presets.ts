@@ -1,64 +1,121 @@
-import { CLIENT_PRESET_SETTINGS } from "../../../src/control/clientPresetSettings";
-import type { BridgeConfigSummary, ClientPreset, ClientSnippetsBundle, RelayAuthMode, SafetyMode, TunnelMode } from "./api";
+import { CLIENT_PRESET_SETTINGS, defaultClientOrigins, defaultsToOAuth } from "../../../src/control/clientPresetSettings";
+import type {
+  BridgeConfigSummary,
+  BridgeStatusSnapshot,
+  ClientPreset,
+  ClientSnippetsBundle,
+  RelayAuthMode,
+  SafetyMode,
+  StudioAccessMode,
+  StudioProject,
+  TunnelMode
+} from "./api";
 
-export { CLIENT_PRESET_SETTINGS };
+export { CLIENT_PRESET_SETTINGS, defaultsToOAuth };
 
 export type ClientPresetOption = {
-  id: ClientPreset;
+  id: StudioAccessMode;
   title: string;
   shortLabel: string;
-  badge: string;
-  badgeVariant: "success" | "info" | "outline";
+  family: string;
   description: string;
-  recommendedTunnel: TunnelMode;
-  recommendedRelayAuthMode: RelayAuthMode;
+  recommendedTunnel: "none" | "worker-relay";
+  recommendedRelayAuthMode?: RelayAuthMode;
 };
 
-export const CLIENT_PRESETS: ClientPresetOption[] = [
+export const PRIMARY_CLIENT_PRESETS: ClientPresetOption[] = [
   {
-    id: "gemini-superassistant",
-    title: "Gemini Web / AI Studio（经 MCP-SuperAssistant）",
-    shortLabel: "Gemini · 扩展",
-    badge: "需 Chrome 扩展 · 零公网 · 模拟调用",
-    badgeVariant: "success",
-    description:
-      "适合未开通 devmode 或坚持零公网暴露；兼容独立第三方开源扩展 MCP-SuperAssistant (MIT)，自动启用精简 6~9 工具与 64KB 预算。",
-    recommendedTunnel: CLIENT_PRESET_SETTINGS["gemini-superassistant"].tunnel,
-    recommendedRelayAuthMode: "bearer"
+    id: "local-cli",
+    title: "连接本地工具",
+    shortLabel: "Local · 本地 MCP",
+    family: "Local",
+    description: "在本机连接 Codex、Claude Code 或 Cursor，无需公网。",
+    recommendedTunnel: "none"
   },
   {
-    id: "gemini-devmode",
-    title: "Gemini 官方 DevMode / Connected Apps",
-    shortLabel: "Gemini · DevMode",
-    badge: "免扩展 · 原生 FC · OAuth 2.1",
-    badgeVariant: "info",
-    description:
-      "适合已开通 gemini.google.com/devmode 的个人账号；搭配 Cloudflare Worker Relay 自动开启按项目隔离的 OAuth 2.1 (PKCE + DCR / 手动 Client) 与本地公钥验签。",
-    recommendedTunnel: CLIENT_PRESET_SETTINGS["gemini-devmode"].tunnel,
+    id: "public",
+    title: "连接多个 AI",
+    shortLabel: "Public · 公网 MCP",
+    family: "Public",
+    description: "通过自建中继，让 ChatGPT、Gemini 等共用一个网址。",
+    recommendedTunnel: "worker-relay",
     recommendedRelayAuthMode: "oauth"
   },
   {
-    id: "local-cli",
-    title: "本地 MCP 客户端（Codex / Claude Code / Cursor 等）",
-    shortLabel: "本地 MCP",
-    badge: "仅本机 · 免扩展",
-    badgeVariant: "success",
-    description: "默认通过 127.0.0.1 让本地客户端按需只读代码。无需开启 Agent Handoff 派发改动。",
-    recommendedTunnel: CLIENT_PRESET_SETTINGS["local-cli"].tunnel,
-    recommendedRelayAuthMode: "bearer"
-  },
-  {
-    id: "chatgpt",
-    title: "ChatGPT / 远端 Streamable HTTP MCP",
-    shortLabel: "ChatGPT / 远端",
-    badge: "免扩展 · 原生 FC · 通用远端",
-    badgeVariant: "outline",
-    description:
-      "兼容 ChatGPT 或其他支持 Bearer Token 的远端 Streamable HTTP 客户端，配合 Quick Tunnel 或 Cloudflare Worker Relay 固定 URL 使用。",
-    recommendedTunnel: CLIENT_PRESET_SETTINGS.chatgpt.tunnel,
-    recommendedRelayAuthMode: "bearer"
+    id: "gemini-superassistant",
+    title: "通过浏览器扩展",
+    shortLabel: "Extension · 扩展",
+    family: "Extension",
+    description: "用 Chrome 扩展和本地代理接入 Gemini，无需公网。",
+    recommendedTunnel: "none"
   }
 ];
+
+export const CLIENT_PRESETS: ClientPresetOption[] = PRIMARY_CLIENT_PRESETS;
+
+export function isStudioAccessMode(preset: ClientPreset | undefined): preset is StudioAccessMode {
+  return preset === "local-cli" || preset === "public" || preset === "gemini-superassistant";
+}
+
+export function isPublicPreset(preset: ClientPreset | undefined): boolean {
+  return preset === "public";
+}
+
+export function isLegacyPreset(preset: ClientPreset | undefined): boolean {
+  return preset === "gemini-devmode" || preset === "chatgpt";
+}
+
+export function isStudioStandardMode(input: {
+  clientPreset?: ClientPreset;
+  tunnel?: string;
+  relayAuthMode?: RelayAuthMode;
+}): boolean {
+  const tunnel = input.tunnel ?? "none";
+  if (input.clientPreset === "local-cli") {
+    return tunnel === "none" || tunnel === "local";
+  }
+  if (input.clientPreset === "gemini-superassistant") {
+    return tunnel === "none" || tunnel === "local";
+  }
+  if (input.clientPreset === "public") {
+    return tunnel === "worker-relay" && input.relayAuthMode === "oauth";
+  }
+  return false;
+}
+
+export function isCliManagedProject(project: Pick<StudioProject, "managedBy" | "cliRuntimeOverride">): boolean {
+  return project.managedBy === "cli" || Boolean(project.cliRuntimeOverride);
+}
+
+export function isHistoricalAdvancedProject(
+  project: Pick<StudioProject, "managedBy" | "clientPreset" | "tunnel" | "relayAuthMode">
+): boolean {
+  return project.managedBy !== "cli" && !isStudioStandardMode(project);
+}
+
+export function enforceStudioModeTransport(preset: StudioAccessMode): {
+  tunnel: "none" | "worker-relay";
+  relayAuthMode: RelayAuthMode | undefined;
+} {
+  if (preset === "public") {
+    return { tunnel: "worker-relay", relayAuthMode: "oauth" };
+  }
+  return { tunnel: "none", relayAuthMode: undefined };
+}
+
+export function enforcePresetTransport(
+  preset: ClientPreset,
+  tunnel: TunnelMode,
+  relayAuthMode: RelayAuthMode
+): { tunnel: TunnelMode; relayAuthMode: RelayAuthMode } {
+  if (preset === "public") {
+    return { tunnel: "worker-relay", relayAuthMode: "oauth" };
+  }
+  if (preset === "local-cli" || preset === "gemini-superassistant") {
+    return { tunnel: "none", relayAuthMode: "bearer" };
+  }
+  return { tunnel, relayAuthMode };
+}
 
 export function presetSettingsToForm(settings: Pick<BridgeConfigSummary,
   "toolProfile" | "toolResultMode" | "sessionMode" | "maxReadBytes" | "maxBatchReadBytes" | "maxOutputBytes"
@@ -73,14 +130,26 @@ export function presetSettingsToForm(settings: Pick<BridgeConfigSummary,
   };
 }
 
-export function presetFormPatch(currentPreset: ClientPreset, nextPreset: ClientPreset) {
+export function presetFormPatch(currentPreset: ClientPreset, nextPreset: StudioAccessMode, allowedOriginsText?: string) {
   if (currentPreset === nextPreset) return undefined;
-  const option = CLIENT_PRESETS.find((item) => item.id === nextPreset);
-  if (!option) return undefined;
+  const transport = enforceStudioModeTransport(nextPreset);
+  const clearRelay = nextPreset !== "public";
   return {
     clientPreset: nextPreset,
-    tunnel: option.recommendedTunnel,
-    relayAuthMode: option.recommendedRelayAuthMode,
+    ...(allowedOriginsText === defaultClientOrigins(currentPreset).join(", ")
+      ? { allowedOriginsText: defaultClientOrigins(nextPreset).join(", ") } : {}),
+    tunnel: transport.tunnel,
+    publicBaseUrl: "",
+    relayAuthMode: transport.relayAuthMode ?? "bearer",
+    ...(clearRelay
+      ? {
+          relayBaseUrl: "",
+          relayProxyUrl: "",
+          relayConnectorId: "",
+          relayAdminToken: "",
+          relayUrlApproved: false
+        }
+      : {}),
     ...presetSettingsToForm(CLIENT_PRESET_SETTINGS[nextPreset])
   };
 }
@@ -95,67 +164,35 @@ export const SAFETY_MODES: Array<{
 }> = [
   {
     id: "read-only-strict",
-    title: "极致只读（禁用全部命令执行 · 新手推荐）",
+    title: "极致只读",
     shortLabel: "极致只读",
-    badge: "最高隔离 · 零 Docker",
+    badge: "默认 · 无需 Docker",
     badgeVariant: "success",
-    description: "关闭 Docker 沙箱、Handoff 和宿主 MCP。开放工作区只读检索和已启用的文档型 Skills。"
+    description: "允许读取、搜索和查看已启用的文档型 Skills。禁用写入、命令、本地 Agent 和 Studio 审计日志。"
   },
   {
     id: "read-only-sandbox",
     title: "安全只读 + Docker 沙箱验证",
     shortLabel: "只读 + 沙箱",
-    badge: "高安全 · 无网副本",
+    badge: "无网副本 · 含脱敏审计",
     badgeVariant: "success",
-    description: "宿主机零写权限，命令仅在过滤掉敏感文件的一次性 Docker 无网副本中运行，超时 8 秒自动转异步任务。"
+    description: "宿主机零写权限，命令仅在过滤掉敏感文件的一次性 Docker 无网副本中运行，开启 Studio 脱敏审计日志。"
   },
   {
     id: "sandbox-plus-handoff",
-    title: "只读沙箱 + 本地 Agent Handoff 队列",
+    title: "沙箱与本地 Agent",
     shortLabel: "沙箱 + Handoff",
-    badge: "异步派发",
+    badge: "委派编码 · 关键操作可审批",
     badgeVariant: "info",
-    description: "网页端调研完后可把改动任务写入异步队列，交由本地 Codex / CLI Worker 在带漂移检测的环境下实现。"
+    description: "允许网页 AI 把改动任务委派给本机已安装的 Codex / Claude Code / Antigravity；本地 Agent 可修改文件，关键操作按项目策略与 Agent 自身规则审批。"
   },
   {
     id: "workspace-direct-edit",
     title: "工作区直改（云端模型）",
     shortLabel: "工作区直改",
-    badge: "直接写入",
+    badge: "直接写入 · 无逐次确认",
     badgeVariant: "warning",
-    description: "允许此项目已授权的 MCP 客户端直接创建、修改、移动和删除项目文件。改动保存到本机，无需逐次确认。"
-  }
-];
-
-export const TUNNEL_MODES: Array<{
-  id: TunnelMode;
-  title: string;
-  shortLabel: string;
-  description: string;
-}> = [
-  {
-    id: "none",
-    title: "仅本机 127.0.0.1",
-    shortLabel: "仅本机",
-    description: "本地 MCP 客户端可直连，也可配合 Chrome 扩展的本机代理使用。"
-  },
-  {
-    id: "cloudflare",
-    title: "Cloudflare Quick Tunnel",
-    shortLabel: "Quick Tunnel",
-    description: "自动生成临时 HTTPS 域名（需本机安装 cloudflared），适合快速测试 DevMode。"
-  },
-  {
-    id: "worker-relay",
-    title: "Cloudflare Worker Relay",
-    shortLabel: "Worker Relay",
-    description: "固定多项目公网 URL、本机零入站端口，重启不换地址（需已部署 relay/ Worker）。"
-  },
-  {
-    id: "external",
-    title: "外部自建反向代理",
-    shortLabel: "外部反代",
-    description: "使用你自己的 Nginx / Caddy / Tailscale Funnel 公网域名。"
+    description: "允许已授权 MCP 客户端直接创建、修改、移动和删除项目文件。改动直接写入本机、无需逐次确认（支持撤销）。"
   }
 ];
 
@@ -180,15 +217,48 @@ export const READ_ONLY_TOOL_SET = new Set([
 ]);
 
 export function presetShortLabel(preset: ClientPreset | undefined): string {
-  return CLIENT_PRESETS.find((item) => item.id === preset)?.shortLabel ?? "Gemini · 扩展";
+  const primary = PRIMARY_CLIENT_PRESETS.find((item) => item.id === preset);
+  if (primary) return primary.shortLabel;
+  if (preset === "gemini-devmode") return "历史 · Gemini DevMode";
+  if (preset === "chatgpt") return "历史 · 远程 Bearer";
+  return "Local · 本地 MCP";
 }
 
 export function safetyShortLabel(mode: SafetyMode | undefined): string {
   return SAFETY_MODES.find((item) => item.id === mode)?.shortLabel ?? "极致只读";
 }
 
-export function tunnelShortLabel(mode: string | undefined): string {
-  return TUNNEL_MODES.find((item) => item.id === mode)?.shortLabel ?? (mode || "仅本机");
+export function tunnelShortLabel(mode: string | undefined, relayAuthMode?: RelayAuthMode): string {
+  if (!mode || mode === "none" || mode === "local") return "仅本机 127.0.0.1";
+  if (mode === "worker-relay") {
+    if (relayAuthMode === "oauth") return "Worker Relay (OAuth)";
+    if (relayAuthMode === "bearer") return "Worker Relay (Bearer)";
+    return "Worker Relay";
+  }
+  if (mode === "cloudflare") return "Quick Tunnel";
+  if (mode === "external") return "外部反向代理";
+  return mode;
+}
+
+export function projectModeSummaryLabel(
+  project: Pick<StudioProject, "managedBy" | "cliRuntimeOverride" | "clientPreset" | "tunnel" | "relayAuthMode">,
+  status?: BridgeStatusSnapshot | null
+): string {
+  const running = Boolean(status?.running);
+  if (project.cliRuntimeOverride && running) {
+    return tunnelShortLabel(status?.tunnelMode, status?.relayAuthMode ?? status?.configSummary?.relayAuthMode);
+  }
+  if (project.managedBy === "cli") {
+    const activeTunnel = running ? (status?.tunnelMode ?? project.tunnel) : project.tunnel;
+    const activeRelayAuth = running
+      ? (status?.relayAuthMode ?? status?.configSummary?.relayAuthMode ?? project.relayAuthMode)
+      : project.relayAuthMode;
+    return tunnelShortLabel(activeTunnel, activeRelayAuth);
+  }
+  if (!isStudioStandardMode(project)) {
+    return `历史 · ${tunnelShortLabel(project.tunnel, project.relayAuthMode)}`;
+  }
+  return presetShortLabel(project.clientPreset);
 }
 
 export const UNSTARTED_TOKEN_SENTINEL = "<START_BRIDGE_TO_GENERATE_TOKEN>";

@@ -218,7 +218,7 @@ export function HandoffWorker({
     : 0;
 
   return (
-    <div className="mt-4 overflow-hidden rounded-[10px] border border-border bg-card">
+    <div className="studio-panel mt-5 overflow-hidden">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-muted/35 px-4 py-3.5">
         <div className="flex min-w-0 items-start gap-2.5">
@@ -237,7 +237,7 @@ export function HandoffWorker({
               </Badge>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              直接复用本机已安装的 Antigravity / Claude Code / Codex（自动绕开 <code className="font-mono">.cmd</code> 垫片，无需额外装 1 GB 适配器），保存并启动后生效；审批统一在「任务审批」标签页处理。
+              选择本机已安装的工具，保存并启动服务后生效。需要你确认的操作会出现在「任务审批」。
             </p>
           </div>
         </div>
@@ -327,10 +327,10 @@ export function HandoffWorker({
                   <Label htmlFor={`agent-${agent.id}`} className="mb-0 cursor-pointer text-xs font-semibold text-foreground">
                     {agent.label}
                   </Label>
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     {agent.id}
                   </code>
-                  <span className="hidden text-[11px] text-muted-foreground sm:inline">{agent.subtitle}</span>
+                  <span className="hidden text-xs text-muted-foreground sm:inline">{agent.subtitle}</span>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -371,7 +371,7 @@ export function HandoffWorker({
                     value={value}
                     placeholder={agent.placeholder}
                     className={cn(
-                      "h-8 font-mono text-xs",
+                      "font-mono text-xs",
                       trimmed && "pr-8",
                       shimWarning && "border-status-warning focus-visible:ring-status-warning"
                     )}
@@ -393,10 +393,10 @@ export function HandoffWorker({
                   <Button
                     type="button"
                     variant="outline"
-                    size="xs"
+                    size="default"
                     disabled={pickingAgent !== null}
                     onClick={() => void handlePickAgentFile(agent.id)}
-                    className="h-8 shrink-0 px-2.5"
+                    className="shrink-0"
                     title="从系统文件管理器选择可执行文件"
                   >
                     <FolderOpen className="size-3.5" aria-hidden="true" />
@@ -407,7 +407,7 @@ export function HandoffWorker({
 
               {/* Contextual guidance / suggestions */}
               {shimWarning && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-status-warning">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-status-warning">
                   <span className="flex items-center gap-1.5">
                     <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                     不支持 .cmd / .bat 包装脚本，请使用真实 .exe 或 dist/index.js 入口。
@@ -426,7 +426,7 @@ export function HandoffWorker({
               )}
 
               {!shimWarning && differsFromDiscovered && discovered?.path && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     扫描发现：
                     <code className="ml-1 font-mono text-foreground">{discovered.path}</code>
@@ -443,21 +443,21 @@ export function HandoffWorker({
               )}
 
               {!trimmed && discovered?.found && discovered.path && (
-                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span className="shrink-0">本机已发现：</span>
                   <code className="min-w-0 truncate font-mono text-foreground/85">{discovered.path}</code>
                 </div>
               )}
 
               {extraCandidates.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   <span>其他候选：</span>
                   {extraCandidates.map((candidate) => (
                     <button
                       key={candidate}
                       type="button"
                       onClick={() => setAgentPath(agent.id, candidate)}
-                      className="max-w-full truncate rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground/80 transition-colors hover:bg-hover cursor-pointer"
+                      className="max-w-full truncate rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground/80 transition-colors hover:bg-hover cursor-pointer"
                       title={candidate}
                     >
                       {candidate}
@@ -467,17 +467,17 @@ export function HandoffWorker({
               )}
 
               {agent.permissionNote && (trimmed || discovered?.found) && (
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <p className="text-xs leading-relaxed text-muted-foreground">
                   {agent.permissionNote}
                 </p>
               )}
 
               {!trimmed && scanResult && !discovered?.found && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>{agent.missingHint}</span>
                   {agent.installCommand && (
                     <div className="flex items-center gap-1.5">
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground/85">
                         {agent.installCommand}
                       </code>
                       <CopyButton value={agent.installCommand} label="复制" size="xs" />

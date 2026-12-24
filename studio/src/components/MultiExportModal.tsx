@@ -146,7 +146,7 @@ export function MultiExportModal({
       description="把多个正在运行的本地项目合并写入同一份配置文件，一个本地 proxy 即可在 Gemini 网页同时跨项目读代码。"
       footer={
         <>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             配置文件以 <code className="font-mono">0600</code> 权限写入 <code className="font-mono">~/.repospace/</code>
           </span>
           <div className="flex items-center gap-2">
@@ -185,7 +185,7 @@ export function MultiExportModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-foreground">选择要合并的项目（仅列运行中）</span>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 每个项目会以独立服务器名注册，工具自动按项目名隔离前缀
               </span>
             </div>
@@ -208,7 +208,7 @@ export function MultiExportModal({
                         className="size-3.5 rounded"
                       />
                       <span className="font-semibold text-foreground truncate">{project.name}</span>
-                      <span className="font-mono text-[11px] text-muted-foreground truncate">
+                      <span className="font-mono text-xs text-muted-foreground truncate">
                         {project.projectRoot}
                       </span>
                     </span>

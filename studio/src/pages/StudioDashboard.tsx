@@ -1,7 +1,11 @@
 import * as React from "react";
+import { EmptyState, WorkspaceIllustration } from "@/components/Brand";
 import {
   BellRing,
-  FolderPlus,
+  Bot,
+  ChevronDown,
+  FolderOpen,
+  FlaskConical,
   Inbox,
   KeyRound,
   Play,
@@ -10,17 +14,20 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Square,
+  Terminal,
   Trash2,
   X
 } from "lucide-react";
 import {
   StudioApiError,
+  convertProjectModeApi,
   createSampleProjectApi,
   exportSuperAssistantConfig,
   fetchAuditTail,
   inspectProject,
   listProjectsApi,
   logoutStudio,
+  pickDirectoryApi,
   removeProjectApi,
   rotateBridgeApi,
   startBridgeApi,
@@ -29,23 +36,30 @@ import {
   type AuditLogEntry,
   type AuditStats,
   type BridgeStatusSnapshot,
-  type ClientPreset,
   type ClientSnippetsBundle,
   type EnvironmentInspection,
   type ExportTarget,
   type SessionInfo,
+  type StudioAccessMode,
   type StudioProject
 } from "@/lib/api";
 import {
   CLIENT_PRESET_SETTINGS,
+  enforcePresetTransport,
+  enforceStudioModeTransport,
+  isCliManagedProject,
+  isHistoricalAdvancedProject,
+  isStudioAccessMode,
+  isStudioStandardMode,
   maskSnippetsSynchronously,
   normalizeUrlOrigin,
   presetFormPatch,
   presetSettingsToForm,
   presetShortLabel,
+  projectModeSummaryLabel,
   safetyShortLabel
 } from "@/lib/presets";
-import { auditHint, currentExport, type ProjectExport } from "@/lib/connection";
+import { auditHint, currentExport, isOAuthRelaySession, type ProjectExport } from "@/lib/connection";
 import { useColorScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useApprovalAlerts, useHandoff } from "@/lib/handoff";
@@ -55,8 +69,9 @@ import { AuditTab } from "@/components/AuditTab";
 import { ConfigTab, type ConfigFormValues } from "@/components/ConfigTab";
 import { ConnectTab } from "@/components/ConnectTab";
 import { MultiExportModal } from "@/components/MultiExportModal";
+import { ProjectSetupComposer } from "@/components/ProjectSetupComposer";
 import { ProjectSidebar } from "@/components/ProjectSidebar";
-import { Alert, Badge, Button, ModalDialog, PanelErrorBoundary, StatusDot } from "@/components/ui";
+import { Alert, Badge, Button, Input, ModalDialog, PanelErrorBoundary, StatusDot } from "@/components/ui";
 
 type WorkspaceTab = "connect" | "approvals" | "config" | "audit";
 
@@ -64,8 +79,8 @@ type NoticeVariant = "success" | "destructive" | "warning" | "info";
 type Notice = { variant: NoticeVariant; text: string };
 type ToastNotice = Notice & { id: number };
 
-const TOAST_DURATION_MS = 4200;
-const MAX_VISIBLE_TOASTS = 3;
+const TOAST_DURATION_MS = 3800;
+const MAX_VISIBLE_TOASTS = 2;
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
   { id: "connect", label: "快速接入", icon: <Rocket className="size-3.5" aria-hidden="true" /> },
@@ -76,26 +91,31 @@ const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTab; label: string; icon: Rea
 
 function formFromProject(project: StudioProject, trustedRelayBaseUrl?: string): ConfigFormValues {
   const preset = project.clientPreset;
-  const initialRelay = project.relayBaseUrl ?? trustedRelayBaseUrl ?? "";
-  const defaultRelayAuthMode =
-    project.relayAuthMode ?? (preset === "gemini-devmode" ? "oauth" : "bearer");
+  const isStandardStudio = project.managedBy !== "cli" && isStudioStandardMode(project);
+  const initialRelay = project.relayBaseUrl ?? (isStandardStudio && preset === "public" ? trustedRelayBaseUrl ?? "" : "");
+  const rawRelayAuthMode =
+    project.relayAuthMode ?? (preset === "gemini-devmode" || preset === "public" ? "oauth" : "bearer");
+  const transport = isStandardStudio
+    ? enforcePresetTransport(preset, project.tunnel, rawRelayAuthMode)
+    : { tunnel: project.tunnel, relayAuthMode: rawRelayAuthMode };
+  const savedPort = project.savedPort ?? project.port;
   return {
     name: project.name,
     handoffAgents: project.handoffAgents ?? {},
     clientPreset: preset,
     safetyMode: project.safetyMode,
-    tunnel: project.tunnel,
-    port: String(project.port),
+    tunnel: transport.tunnel,
+    port: String(savedPort),
     ...presetSettingsToForm({
       ...project,
       maxBatchReadBytes: project.maxBatchReadBytes ?? CLIENT_PRESET_SETTINGS[preset].maxBatchReadBytes,
       maxOutputBytes: project.maxOutputBytes ?? CLIENT_PRESET_SETTINGS[preset].maxOutputBytes
     }),
-    publicBaseUrl: project.publicBaseUrl ?? "",
+    publicBaseUrl: isStandardStudio ? "" : (project.publicBaseUrl ?? ""),
     relayBaseUrl: initialRelay,
     relayProxyUrl: project.relayProxyUrl ?? "",
     relayConnectorId: project.relayConnectorId ?? "",
-    relayAuthMode: defaultRelayAuthMode,
+    relayAuthMode: transport.relayAuthMode,
     relayAdminToken: "",
     relayUrlApproved: Boolean(initialRelay),
     allowedOriginsText: project.allowedOrigins.join(", ")
@@ -119,11 +139,16 @@ export function StudioDashboard({
   const [projectsLoadError, setProjectsLoadError] = React.useState<string | null>(null);
 
   const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("connect");
-  const [sampleRoot, setSampleRoot] = React.useState("");
-  const [creatingSample, setCreatingSample] = React.useState(false);
-  const [sampleError, setSampleError] = React.useState("");
+  const [emptyDraftRoot, setEmptyDraftRoot] = React.useState("");
+  const [emptyManualOpen, setEmptyManualOpen] = React.useState(false);
+  const [emptyManualPath, setEmptyManualPath] = React.useState("");
+  const [emptyPicking, setEmptyPicking] = React.useState(false);
+  const [emptyCreatingSample, setEmptyCreatingSample] = React.useState(false);
+  const [emptyError, setEmptyError] = React.useState<string | null>(null);
   const [addWizardOpen, setAddWizardOpen] = React.useState(false);
   const [multiExportOpen, setMultiExportOpen] = React.useState(false);
+  const emptyManualInputRef = React.useRef<HTMLInputElement>(null);
+  const manualPathTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [projectToRemove, setProjectToRemove] = React.useState<StudioProject | null>(null);
   const [removingProject, setRemovingProject] = React.useState(false);
 
@@ -145,7 +170,8 @@ export function StudioDashboard({
   const [formBaseline, setFormBaseline] = React.useState<ConfigFormValues | null>(null);
   const [inspecting, setInspecting] = React.useState(false);
   const [loadingAudit, setLoadingAudit] = React.useState(false);
-  const [busyAction, setBusyAction] = React.useState<"start" | "stop" | "rotate" | "export" | null>(null);
+  const serviceProject = React.useRef<string | null>(null);
+  const [busyAction, setBusyAction] = React.useState<"start" | "stop" | "rotate" | "export" | "save" | "convert" | null>(null);
   const [banner, setBanner] = React.useState<Notice | null>(null);
   const [toasts, setToasts] = React.useState<ToastNotice[]>([]);
 
@@ -171,15 +197,26 @@ export function StudioDashboard({
   const isProjectReady = Boolean(
     selectedProject && loadedProjectId === selectedProject.id && formValues !== null
   );
-  const activeMode = status?.safetyMode ?? selectedProject?.safetyMode ?? "read-only-strict";
-  const auditDisabled = activeMode === "read-only-strict" || !status?.configSummary?.auditEnabled;
-  const handoffConfigured = (status?.safetyMode ?? selectedProject?.safetyMode) === "sandbox-plus-handoff";
+  const activeRunning = Boolean(isProjectReady && status?.running);
+  const activeMode = activeRunning
+    ? (status?.safetyMode ?? selectedProject?.safetyMode ?? "read-only-strict")
+    : (selectedProject?.safetyMode ?? "read-only-strict");
+  const auditDisabled =
+    activeMode === "read-only-strict" ||
+    (activeRunning
+      ? !status?.configSummary?.auditEnabled
+      : !status?.configSummary?.auditEnabled && auditEntries.length === 0);
+  const handoffConfigured = activeMode === "sandbox-plus-handoff";
   const handoff = useHandoff(
     selectedProject?.id ?? null,
-    Boolean(isProjectReady && status?.running && status?.safetyMode === "sandbox-plus-handoff")
+    Boolean(activeRunning && activeMode === "sandbox-plus-handoff")
   );
   const pendingApprovals = React.useMemo(
     () => (handoff.state?.tasks ?? []).filter((task) => task.permission),
+    [handoff.state]
+  );
+  const activeHandoffTasks = React.useMemo(
+    () => (handoff.state?.tasks ?? []).filter((task) => !task.permission && (task.status === "queued" || task.status === "running")),
     [handoff.state]
   );
   const approvalNotifications = useApprovalAlerts(
@@ -296,7 +333,12 @@ export function StudioDashboard({
 
         if (hydrateForm) {
           let baseForm = formFromProject(project, session.trustedRelayBaseUrl);
-          const cfg = inspected.inspection.status.configSummary;
+          const isStandardStudio = project.managedBy !== "cli" && isStudioStandardMode(project);
+          const statusManagedByCli = inspected.inspection.status.managedBy === "cli";
+          const shouldOverlayRuntime =
+            project.managedBy === "cli" ||
+            (Boolean(inspected.inspection.status.running) && !statusManagedByCli);
+          const cfg = shouldOverlayRuntime ? inspected.inspection.status.configSummary : undefined;
           if (cfg) {
             baseForm = {
               ...baseForm,
@@ -317,6 +359,7 @@ export function StudioDashboard({
             const detectedTunnel = inspected.inspection.status.tunnelMode;
             if (
               detectedTunnel === "none" ||
+              detectedTunnel === "local" ||
               detectedTunnel === "cloudflare" ||
               detectedTunnel === "worker-relay" ||
               detectedTunnel === "external"
@@ -331,10 +374,21 @@ export function StudioDashboard({
               baseForm.relayAuthMode = detectedRelayAuthMode;
             }
           } else if (
-            inspected.inspection.savedRelayAuthMode === "oauth" ||
-            inspected.inspection.savedRelayAuthMode === "bearer"
+            shouldOverlayRuntime &&
+            (inspected.inspection.savedRelayAuthMode === "oauth" ||
+              inspected.inspection.savedRelayAuthMode === "bearer")
           ) {
             baseForm.relayAuthMode = inspected.inspection.savedRelayAuthMode;
+          }
+          if (isStandardStudio) {
+            const enforced = enforcePresetTransport(
+              baseForm.clientPreset,
+              baseForm.tunnel,
+              baseForm.relayAuthMode
+            );
+            baseForm.tunnel = enforced.tunnel;
+            baseForm.relayAuthMode = enforced.relayAuthMode;
+            baseForm.publicBaseUrl = "";
           }
           setFormValues(baseForm);
           setFormBaseline(baseForm);
@@ -422,15 +476,27 @@ export function StudioDashboard({
     return () => window.clearInterval(timer);
   }, [liveAuditPolling, activeTab, isProjectReady, auditDisabled, refreshAuditOnly]);
 
-  // The header, sidebar and tabs must describe the same service. Re-check every few
-  // seconds and whenever the window regains focus, so a restart made elsewhere (CLI,
-  // another Studio, a crash) never leaves a stale "stopped" or "running" label behind.
+  // Keep sidebar, header, tabs and CLI discovery synchronized — including when the project list
+  // starts empty — without stealing focus or overwriting any in-progress setup/config form.
   const statusRef = React.useRef(status);
   statusRef.current = status;
   const revealRef = React.useRef(revealSecrets);
   revealRef.current = revealSecrets;
+  const selectedProjectIdRef = React.useRef(selectedProjectId);
+  selectedProjectIdRef.current = selectedProjectId;
+  const selectedProjectRef = React.useRef(selectedProject);
+  selectedProjectRef.current = selectedProject;
+  const isProjectReadyRef = React.useRef(isProjectReady);
+  isProjectReadyRef.current = isProjectReady;
+  const emptyDraftRootRef = React.useRef(emptyDraftRoot);
+  emptyDraftRootRef.current = emptyDraftRoot;
+  const emptyManualOpenRef = React.useRef(emptyManualOpen);
+  emptyManualOpenRef.current = emptyManualOpen;
+  const addWizardOpenRef = React.useRef(addWizardOpen);
+  addWizardOpenRef.current = addWizardOpen;
+
   React.useEffect(() => {
-    if (!selectedProjectId || !isProjectReady || busyAction) return;
+    if (loadingProjects || busyAction) return;
     let active = true;
     let checking = false;
     const sync = async () => {
@@ -439,22 +505,51 @@ export function StudioDashboard({
       try {
         const res = await listProjectsApi();
         if (!active) return;
+        setProjectsLoadError(null);
         setProjects(res.projects);
-        const fresh = res.projects.find((item) => item.id === selectedProjectId);
+        setSuggestedNextPort(res.suggestedNextPort);
+        setNativePickerSupported(res.nativeFolderPickerSupported);
+
+        const currentSelectedId = selectedProjectIdRef.current;
+        if (!currentSelectedId) {
+          // Only auto-select newly discovered CLI projects when the user is NOT actively typing
+          // or filling an onboarding form, so background refresh never steals focus or drops input.
+          const userEditingSetup =
+            Boolean(emptyDraftRootRef.current) ||
+            emptyManualOpenRef.current ||
+            addWizardOpenRef.current;
+          if (!userEditingSetup && res.projects.length > 0) {
+            setSelectedProjectId(res.projects[0].id);
+          }
+          return;
+        }
+
+        if (!isProjectReadyRef.current) return;
+        const fresh = res.projects.find((item) => item.id === currentSelectedId);
+        const prevProject = selectedProjectRef.current;
         const current = statusRef.current;
-        if (
+        const runtimeChanged =
           fresh &&
           (Boolean(fresh.status.running) !== Boolean(current?.running) ||
             fresh.status.runtimePid !== current?.runtimePid ||
             fresh.status.credentialVersion !== current?.credentialVersion ||
-            Boolean(fresh.status.relayAttached) !== Boolean(current?.relayAttached))
-        ) {
-          const changed = fresh.status.credentialVersion !== current?.credentialVersion;
-          if (changed) {
+            Boolean(fresh.status.relayAttached) !== Boolean(current?.relayAttached) ||
+            fresh.status.managedBy !== current?.managedBy ||
+            fresh.status.tunnelMode !== current?.tunnelMode ||
+            fresh.status.safetyMode !== current?.safetyMode ||
+            fresh.status.publicMcpUrl !== current?.publicMcpUrl ||
+            fresh.managedBy !== prevProject?.managedBy ||
+            Boolean(fresh.cliRuntimeOverride) !== Boolean(prevProject?.cliRuntimeOverride) ||
+            fresh.port !== prevProject?.port);
+        if (runtimeChanged) {
+          const credChanged = fresh.status.credentialVersion !== current?.credentialVersion;
+          if (credChanged) {
             setExportedInfo(null);
             clearPlaintextCredentials();
           }
-          void loadProjectContext(fresh, !changed && revealRef.current, false);
+          // Read-only CLI settings may change outside Studio. Never rehydrate an
+          // editable Studio draft just because its runtime changed.
+          void loadProjectContext(fresh, !credChanged && revealRef.current, fresh.managedBy === "cli");
         }
       } catch (error) {
         if (error instanceof StudioApiError && error.status === 401) onSignedOut();
@@ -462,7 +557,7 @@ export function StudioDashboard({
         checking = false;
       }
     };
-    const timer = window.setInterval(() => void sync(), 5000);
+    const timer = window.setInterval(() => void sync(), 3500);
     const onFocus = () => void sync();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
@@ -472,7 +567,7 @@ export function StudioDashboard({
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [selectedProjectId, isProjectReady, busyAction, loadProjectContext, onSignedOut]);
+  }, [loadingProjects, busyAction, loadProjectContext, onSignedOut]);
 
   const auditTotal = auditStats?.total ?? auditEntries.length;
   const deniedCount = React.useMemo(
@@ -499,14 +594,68 @@ export function StudioDashboard({
   );
 
   function handleFormPatch(patch: Partial<ConfigFormValues>) {
-    setFormValues((prev) => (prev ? { ...prev, ...patch } : prev));
+    setFormValues((prev) => {
+      if (!prev) return prev;
+      const merged = { ...prev, ...patch };
+      if (
+        selectedProject &&
+        (selectedProject.managedBy === "cli" || isHistoricalAdvancedProject(selectedProject))
+      ) {
+        return merged;
+      }
+      const enforced = enforcePresetTransport(merged.clientPreset, merged.tunnel, merged.relayAuthMode);
+      return {
+        ...merged,
+        tunnel: enforced.tunnel,
+        relayAuthMode: enforced.relayAuthMode,
+        publicBaseUrl: ""
+      };
+    });
   }
 
-  function handlePresetChange(nextPreset: ClientPreset) {
+  function handlePresetChange(nextPreset: StudioAccessMode) {
     setFormValues((prev) => {
-      const patch = prev && presetFormPatch(prev.clientPreset, nextPreset);
+      const patch = prev && presetFormPatch(prev.clientPreset, nextPreset, prev.allowedOriginsText);
       return patch ? { ...prev, ...patch } : prev;
     });
+  }
+
+  async function handleConvertMode(targetMode: StudioAccessMode) {
+    if (!selectedProject || loadedProjectId !== selectedProject.id || busyAction !== null) return;
+    const targetProject = selectedProject;
+    const visitGen = visitGenRef.current;
+    setBusyAction("convert");
+    setBanner(null);
+    try {
+      const res = await convertProjectModeApi(targetProject.id, targetMode);
+      if (visitGen !== visitGenRef.current) {
+        await refreshProjects();
+        return;
+      }
+      const convertedForm = formFromProject(res.project, session.trustedRelayBaseUrl);
+      setFormValues(convertedForm);
+      setFormBaseline(convertedForm);
+      const modeTitle = presetShortLabel(targetMode);
+      pushNotice(
+        "success",
+        status?.running
+          ? `已保存「${modeTitle}」。当前服务仍使用旧配置。请点击顶部「停止服务」，再检查新配置并启动。`
+          : `已切换为「${modeTitle}」，现在可以编辑配置并启动服务。`
+      );
+      await refreshProjects({ selectId: res.project.id });
+      if (visitGen !== visitGenRef.current) return;
+      await loadProjectContext(res.project, false, false);
+    } catch (error) {
+      if (error instanceof StudioApiError && error.status === 401) {
+        onSignedOut();
+        return;
+      }
+      if (visitGen === visitGenRef.current) {
+        pushNotice("destructive", error instanceof Error ? error.message : "切换为 Studio 模式失败");
+      }
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   function clearPlaintextCredentials() {
@@ -530,10 +679,131 @@ export function StudioDashboard({
     await loadProjectContext(selectedProject, true, false);
   }
 
+  async function handleSaveConfigOnly() {
+    if (
+      !selectedProject ||
+      loadedProjectId !== selectedProject.id ||
+      !formValues ||
+      status?.legacyBridge ||
+      selectedProject.managedBy === "cli" ||
+      selectedProject.cliRuntimeOverride ||
+      isHistoricalAdvancedProject(selectedProject)
+    ) {
+      return;
+    }
+    const targetProject = selectedProject;
+    const submittedForm = formValues;
+    const visitGen = visitGenRef.current;
+    if (!isStudioAccessMode(submittedForm.clientPreset)) {
+      pushNotice("destructive", "请先显式切换为 Local、Public 或 Extension 模式后再编辑配置。");
+      return;
+    }
+    const parsedPort = Number(submittedForm.port);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      pushNotice("destructive", "端口号必须是 1~65535 之间的整数。");
+      return;
+    }
+    const parsedMaxRead = Number(submittedForm.maxReadBytes);
+    if (!Number.isInteger(parsedMaxRead) || parsedMaxRead < 1 || parsedMaxRead > 16 * 1024 * 1024) {
+      pushNotice("destructive", "单次读取上限必须是 1 ~ 16777216（16 MiB）之间的整数。");
+      return;
+    }
+    const parsedMaxBatchRead = Number(submittedForm.maxBatchReadBytes);
+    if (!Number.isInteger(parsedMaxBatchRead) || parsedMaxBatchRead < 1 || parsedMaxBatchRead > 32 * 1024 * 1024) {
+      pushNotice("destructive", "批量读取上限必须是 1 ~ 33554432（32 MiB）之间的整数。");
+      return;
+    }
+    const parsedMaxOutput = Number(submittedForm.maxOutputBytes);
+    if (!Number.isInteger(parsedMaxOutput) || parsedMaxOutput < 1 || parsedMaxOutput > 4 * 1024 * 1024) {
+      pushNotice("destructive", "沙箱命令输出上限必须是 1 ~ 4194304（4 MiB）之间的整数。");
+      return;
+    }
+    const effectiveTransport = enforceStudioModeTransport(submittedForm.clientPreset);
+    const trimmedRelay = submittedForm.relayBaseUrl.trim();
+    if (effectiveTransport.tunnel === "worker-relay" && trimmedRelay && !normalizeUrlOrigin(trimmedRelay)) {
+      pushNotice("destructive", "Cloudflare Worker Base URL 格式无效（仅支持纯源站 https://...）。");
+      return;
+    }
+
+    if (effectiveTransport.tunnel === "worker-relay" && trimmedRelay && !submittedForm.relayUrlApproved) {
+      pushNotice("destructive", "请确认 Worker 地址属于你，或先清空地址再保存。");
+      return;
+    }
+    setBusyAction("save");
+    setBanner(null);
+    try {
+      const origins = submittedForm.allowedOriginsText
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const updated = await updateProjectApi(targetProject.id, {
+        name: submittedForm.name.trim() || targetProject.name,
+        port: parsedPort,
+        clientPreset: submittedForm.clientPreset,
+        safetyMode: submittedForm.safetyMode,
+        handoffAgents: submittedForm.handoffAgents,
+        tunnel: effectiveTransport.tunnel,
+        publicBaseUrl: "",
+        relayBaseUrl: effectiveTransport.tunnel === "worker-relay" ? trimmedRelay : "",
+        relayProxyUrl: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayProxyUrl.trim() : "",
+        relayConnectorId: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayConnectorId.trim() : "",
+        relayAuthMode: effectiveTransport.tunnel === "worker-relay" ? effectiveTransport.relayAuthMode : undefined,
+        sessionMode: submittedForm.sessionMode,
+        toolProfile: submittedForm.toolProfile,
+        toolResultMode: submittedForm.toolResultMode,
+        maxReadBytes: parsedMaxRead,
+        maxBatchReadBytes: parsedMaxBatchRead,
+        maxOutputBytes: parsedMaxOutput,
+        allowedOrigins: origins
+      });
+      if (visitGen !== visitGenRef.current) {
+        await refreshProjects();
+        return;
+      }
+      const savedForm: ConfigFormValues = {
+        ...submittedForm,
+        name: updated.project.name,
+        tunnel: effectiveTransport.tunnel,
+        publicBaseUrl: "",
+        relayBaseUrl: effectiveTransport.tunnel === "worker-relay" ? trimmedRelay : "",
+        relayProxyUrl: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayProxyUrl.trim() : "",
+        relayConnectorId: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayConnectorId.trim() : "",
+        relayAuthMode: effectiveTransport.relayAuthMode ?? "bearer",
+        relayUrlApproved: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayUrlApproved : false,
+        relayAdminToken: ""
+      };
+      setFormValues(savedForm);
+      setFormBaseline(savedForm);
+      pushNotice("success", `已保存「${updated.project.name}」的配置（未启动服务）。`);
+      await refreshProjects();
+    } catch (error) {
+      if (error instanceof StudioApiError && error.status === 401) {
+        onSignedOut();
+        return;
+      }
+      if (visitGen === visitGenRef.current) {
+        pushNotice("destructive", error instanceof Error ? error.message : "保存配置失败");
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function executeStart(restartIfRunning: boolean) {
     if (!selectedProject || loadedProjectId !== selectedProject.id || !formValues || status?.legacyBridge) return;
     const targetProject = selectedProject;
-    const submittedForm = formValues;
+    if (targetProject.managedBy === "cli" && targetProject.cliMeta?.canRestartInStudio === false) {
+      pushNotice(
+        "warning",
+        "该项目包含无法在 Studio 安全还原的自定义 CLI 参数。请按「快速接入」中的 CLI 指引启动，或在「模式配置」显式切换为 Local / Public / Extension。"
+      );
+      return;
+    }
+    const isAsIsMode =
+      targetProject.managedBy === "cli" || isHistoricalAdvancedProject(targetProject);
+    // The selected ID can stay the same across multiple launches with different
+    // CLI flags. The read-only card and restart must use the same record.
+    const submittedForm = isAsIsMode ? formFromProject(targetProject) : formValues;
     const visitGen = visitGenRef.current;
     const parsedPort = Number(submittedForm.port);
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
@@ -555,11 +825,23 @@ export function StudioDashboard({
       pushNotice("destructive", "沙箱命令输出上限必须是 1 ~ 4194304（4 MiB）之间的整数。");
       return;
     }
-    if (submittedForm.tunnel === "external" && !submittedForm.publicBaseUrl.trim()) {
-      pushNotice("destructive", "使用外部反向代理时必须填写公网 Base URL。");
+    const effectiveTransport = isAsIsMode
+      ? { tunnel: submittedForm.tunnel, relayAuthMode: submittedForm.relayAuthMode }
+      : isStudioAccessMode(submittedForm.clientPreset)
+        ? {
+            tunnel: enforceStudioModeTransport(submittedForm.clientPreset).tunnel,
+            relayAuthMode: enforceStudioModeTransport(submittedForm.clientPreset).relayAuthMode ?? "bearer"
+          }
+        : enforcePresetTransport(
+            submittedForm.clientPreset,
+            submittedForm.tunnel,
+            submittedForm.relayAuthMode
+          );
+    if (effectiveTransport.tunnel === "external" && !submittedForm.publicBaseUrl.trim()) {
+      pushNotice("destructive", "外部反向代理配置缺少公网 HTTPS 地址，请通过 CLI 启动或在「模式配置」切换为 Studio 模式。");
       return;
     }
-    if (submittedForm.tunnel === "worker-relay") {
+    if (effectiveTransport.tunnel === "worker-relay") {
       if (!submittedForm.relayBaseUrl.trim() || !normalizeUrlOrigin(submittedForm.relayBaseUrl)) {
         pushNotice("destructive", "使用 Cloudflare Worker Relay 时必须填写合法的 Worker Base URL。");
         return;
@@ -570,6 +852,7 @@ export function StudioDashboard({
       }
     }
 
+    serviceProject.current = targetProject.id;
     setBusyAction("start");
     clearPlaintextCredentials();
     setBanner(null);
@@ -580,26 +863,27 @@ export function StudioDashboard({
         .map((item) => item.trim())
         .filter(Boolean);
 
-      if (submittedForm.name.trim() && submittedForm.name.trim() !== targetProject.name) {
+      if (!isAsIsMode && submittedForm.name.trim() && submittedForm.name.trim() !== targetProject.name) {
         await updateProjectApi(targetProject.id, { name: submittedForm.name.trim() });
       }
 
       const result = await startBridgeApi({
         projectRoot: targetProject.projectRoot,
+        expectedProjectUpdatedAt: isAsIsMode ? targetProject.updatedAt : undefined,
         clientPreset: submittedForm.clientPreset,
         safetyMode: submittedForm.safetyMode,
         handoffAgents: submittedForm.handoffAgents,
-        tunnel: submittedForm.tunnel,
+        tunnel: effectiveTransport.tunnel,
         port: parsedPort,
-        publicBaseUrl: submittedForm.tunnel === "external" ? submittedForm.publicBaseUrl.trim() : undefined,
-        relayBaseUrl: submittedForm.tunnel === "worker-relay" ? submittedForm.relayBaseUrl.trim() : undefined,
-        relayProxyUrl: submittedForm.tunnel === "worker-relay" ? submittedForm.relayProxyUrl.trim() : undefined,
+        publicBaseUrl: effectiveTransport.tunnel === "external" ? submittedForm.publicBaseUrl.trim() : undefined,
+        relayBaseUrl: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayBaseUrl.trim() : undefined,
+        relayProxyUrl: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayProxyUrl.trim() : undefined,
         relayConnectorId:
-          submittedForm.tunnel === "worker-relay" ? submittedForm.relayConnectorId.trim() || undefined : undefined,
-        relayAuthMode: submittedForm.tunnel === "worker-relay" ? submittedForm.relayAuthMode : undefined,
+          effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayConnectorId.trim() || undefined : undefined,
+        relayAuthMode: effectiveTransport.tunnel === "worker-relay" ? effectiveTransport.relayAuthMode : undefined,
         relayAdminToken:
-          submittedForm.tunnel === "worker-relay" ? submittedForm.relayAdminToken.trim() || undefined : undefined,
-        approveRelayBaseUrl: submittedForm.tunnel === "worker-relay" ? submittedForm.relayUrlApproved : undefined,
+          effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayAdminToken.trim() || undefined : undefined,
+        approveRelayBaseUrl: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayUrlApproved : undefined,
         sessionMode: submittedForm.sessionMode,
         toolProfile: submittedForm.toolProfile,
         toolResultMode: submittedForm.toolResultMode,
@@ -620,8 +904,19 @@ export function StudioDashboard({
       const appliedForm: ConfigFormValues = {
         ...submittedForm,
         ...(cfg ? presetSettingsToForm(cfg) : {}),
+        tunnel: effectiveTransport.tunnel,
+        publicBaseUrl: effectiveTransport.tunnel === "external" ? submittedForm.publicBaseUrl.trim() : "",
+        relayBaseUrl: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayBaseUrl.trim() : "",
+        relayConnectorId:
+          effectiveTransport.tunnel === "worker-relay"
+            ? (result.status.relayConnectorId ?? submittedForm.relayConnectorId.trim())
+            : "",
+        relayAuthMode: effectiveTransport.relayAuthMode,
+        relayUrlApproved: effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayUrlApproved : false,
         port: String(cfg?.port ?? parsedPort),
-        relayProxyUrl: cfg?.relayProxyUrl ?? (submittedForm.tunnel === "worker-relay" ? submittedForm.relayProxyUrl.trim() : ""),
+        relayProxyUrl:
+          cfg?.relayProxyUrl ??
+          (effectiveTransport.tunnel === "worker-relay" ? submittedForm.relayProxyUrl.trim() : ""),
         allowedOriginsText: (cfg?.allowedOrigins ?? origins).join(", "),
         relayAdminToken: ""
       };
@@ -632,7 +927,7 @@ export function StudioDashboard({
       setFormBaseline(appliedForm);
       pushNotice(
         "success",
-        `${appliedForm.name || targetProject.name} 已启动（PID ${result.status.runtimePid ?? "-"}，端口 :${appliedForm.port}），可按「快速接入」步骤连接客户端。`
+        `「${appliedForm.name || targetProject.name}」已启动，端口 ${result.status.configSummary?.port ?? appliedForm.port}。`
       );
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
@@ -654,6 +949,7 @@ export function StudioDashboard({
     if (!selectedProject || loadedProjectId !== selectedProject.id) return;
     const targetProject = selectedProject;
     const visitGen = visitGenRef.current;
+    serviceProject.current = targetProject.id;
     setBusyAction("stop");
     setExportedInfo(null);
     setBanner(null);
@@ -673,7 +969,7 @@ export function StudioDashboard({
           `已向「${targetProject.name}」发送停止信号，但服务或隧道进程仍未退出，请刷新状态或在终端检查。`
         );
       } else {
-        pushNotice("info", `${targetProject.name} 的 RepoSpace 服务已停止。`);
+        pushNotice("info", `「${targetProject.name}」的服务已停止。`);
       }
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
@@ -691,6 +987,7 @@ export function StudioDashboard({
     if (!selectedProject || loadedProjectId !== selectedProject.id || !formValues) return;
     const targetProject = selectedProject;
     const visitGen = visitGenRef.current;
+    serviceProject.current = targetProject.id;
     setBusyAction("rotate");
     clearPlaintextCredentials();
     setExportedInfo(null);
@@ -711,7 +1008,20 @@ export function StudioDashboard({
       setSnippets(maskSnippetsSynchronously(result.snippets));
       setRevealSecrets(false);
       handleFormPatch({ relayAdminToken: "" });
-      pushNotice("success", "Bearer Token 已安全轮换并重启（原有命令策略完整保留），请在客户端更新配置。");
+      const rotatedOAuth = isOAuthRelaySession({
+        preset: result.status.clientPreset ?? targetProject.clientPreset,
+        snippetsAuthMode: result.snippets.authMode,
+        statusAuthMode: result.status.configSummary?.authMode,
+        statusRelayAuthMode: result.status.relayAuthMode,
+        projectTunnel: targetProject.tunnel,
+        projectRelayAuthMode: targetProject.relayAuthMode
+      });
+      pushNotice(
+        "success",
+        rotatedOAuth
+          ? "Worker Relay 配对密钥已安全轮换并重启（OAuth 模式与原有命令策略完整保留）。"
+          : "Bearer Token 已安全轮换并重启（原有命令策略完整保留），请在客户端更新配置。"
+      );
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
       await loadProjectContext(targetProject, false, false);
@@ -738,7 +1048,7 @@ export function StudioDashboard({
       const receipt = currentExport({ ...res, projectId: targetProject.id }, targetProject.id, target, statusRef.current);
       if (!receipt) throw new Error("项目状态已变化，请重新写入配置文件。");
       setExportedInfo(receipt);
-      pushNotice("success", `已写入 ${res.filePath}（权限 0600），复制下方命令在终端运行即可。`);
+      pushNotice("success", "已写入本地配置文件（权限 0600），复制下方 2B 命令在终端运行即可。");
     } catch (error) {
       if (visitGen === visitGenRef.current) {
         pushNotice("destructive", error instanceof Error ? error.message : "导出配置失败");
@@ -748,18 +1058,66 @@ export function StudioDashboard({
     }
   }
 
-  async function trySample() {
-    setCreatingSample(true);
-    setSampleError("");
+  function resetEmptyDraft() {
+    setEmptyDraftRoot("");
+    setEmptyManualPath("");
+    setEmptyManualOpen(false);
+    setEmptyError(null);
+  }
+
+  function cancelManualPath() {
+    resetEmptyDraft();
+    window.requestAnimationFrame(() => manualPathTriggerRef.current?.focus());
+  }
+
+  async function handleEmptyPickFolder() {
+    if (!nativePickerSupported) {
+      setEmptyManualOpen(true);
+      setEmptyError(null);
+      window.requestAnimationFrame(() => emptyManualInputRef.current?.focus());
+      return;
+    }
+    setEmptyPicking(true);
+    setEmptyError(null);
+    try {
+      const res = await pickDirectoryApi();
+      if (res.path) {
+        setEmptyDraftRoot(res.path);
+      } else if (!res.supported && !res.cancelled) {
+        setEmptyManualOpen(true);
+        setEmptyError("当前环境不支持系统目录弹窗，请直接粘贴项目根目录的绝对路径。");
+        window.requestAnimationFrame(() => emptyManualInputRef.current?.focus());
+      }
+    } catch (error) {
+      setEmptyError(error instanceof Error ? error.message : "选择目录失败，请重试或手动输入路径。");
+    } finally {
+      setEmptyPicking(false);
+    }
+  }
+
+  async function handleEmptyTrySample() {
+    setEmptyCreatingSample(true);
+    setEmptyError(null);
     try {
       const sample = await createSampleProjectApi();
-      setSampleRoot(sample.projectRoot);
-      setAddWizardOpen(true);
+      setEmptyDraftRoot(sample.projectRoot);
     } catch (error) {
-      setSampleError(error instanceof Error ? error.message : "创建示例副本失败，请重试。");
+      setEmptyError(error instanceof Error ? error.message : "创建隔离示例副本失败，请重试。");
     } finally {
-      setCreatingSample(false);
+      setEmptyCreatingSample(false);
     }
+  }
+
+  function handleEmptyManualSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleaned = emptyManualPath.trim();
+    if (!cleaned) {
+      setEmptyError("请先输入本地项目目录的绝对路径。");
+      emptyManualInputRef.current?.focus();
+      return;
+    }
+    setEmptyError(null);
+    setEmptyDraftRoot(cleaned);
   }
 
   function handleRemoveProject(project: StudioProject) {
@@ -787,6 +1145,17 @@ export function StudioDashboard({
     onSignedOut();
   }
 
+  function handleProjectCreated(created: StudioProject, autoStarted: boolean) {
+    void refreshProjects({ selectId: created.id });
+    setActiveTab("connect");
+    const message = autoStarted
+      ? `「${created.name}」已启动，可接入客户端。`
+      : created.clientPreset === "public" && !created.relayBaseUrl
+        ? `已保存「${created.name}」。配置中继地址后即可启动。`
+        : `已添加「${created.name}」。启动服务后即可连接客户端。`;
+    pushNotice("success", message);
+  }
+
   function focusTab(next: WorkspaceTab) {
     setActiveTab(next);
     tabRefs.current[next]?.focus();
@@ -810,12 +1179,52 @@ export function StudioDashboard({
     }
   }
 
-  const isRunning = Boolean(isProjectReady && status?.running);
+  const isRunning = activeRunning;
   const isLegacyBridge = Boolean(isProjectReady && status?.legacyBridge);
+  const hasStackControl = activeTab === "connect" && !isLegacyBridge;
+  const isCliVisual = Boolean(selectedProject && isCliManagedProject(selectedProject));
+  const cannotRestartSelectedInStudio = Boolean(
+    selectedProject &&
+      selectedProject.managedBy === "cli" &&
+      selectedProject.cliMeta?.canRestartInStudio === false
+  );
+  const needsRelay = !isRunning && !isCliVisual && formValues?.clientPreset === "public" &&
+    (!normalizeUrlOrigin(formValues.relayBaseUrl) || !formValues.relayUrlApproved);
+  function openModeConfig() {
+    focusTab("config");
+    if (needsRelay) {
+      window.requestAnimationFrame(() => {
+        const input = document.getElementById("cfg-relay-url");
+        input?.scrollIntoView({ block: "center" });
+        input?.focus({ preventScroll: true });
+      });
+    }
+  }
+  const isSelectedOAuthRelay = Boolean(
+    selectedProject &&
+      isOAuthRelaySession({
+        preset: isRunning
+          ? (selectedProject.cliRuntimeOverride ? (status?.clientPreset ?? "local-cli") : (status?.clientPreset ?? selectedProject.clientPreset))
+          : selectedProject.clientPreset,
+        snippetsAuthMode: isRunning ? snippets?.authMode : undefined,
+        statusAuthMode: isRunning ? status?.configSummary?.authMode : undefined,
+        statusRelayAuthMode: isRunning ? status?.relayAuthMode : undefined,
+        projectTunnel: isRunning ? (status?.tunnelMode ?? selectedProject.tunnel) : selectedProject.tunnel,
+        projectRelayAuthMode: isRunning
+          ? (status?.relayAuthMode ?? status?.configSummary?.relayAuthMode)
+          : selectedProject.relayAuthMode
+      })
+  );
 
   return (
-    <div className="studio-app-shell relative min-h-dvh bg-background text-foreground lg:grid lg:h-dvh lg:min-h-0 lg:grid-cols-[256px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+    <div className={cn(
+      "studio-app-shell relative min-h-dvh bg-background text-foreground lg:h-dvh lg:min-h-0 lg:overflow-hidden",
+      projects.length
+        ? "lg:grid lg:grid-cols-[268px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
+        : "flex flex-col"
+    )}>
       <ProjectSidebar
+        notifications={<NoticeToasts toasts={toasts} onDismiss={dismissToast} />}
         projects={projects}
         pendingCounts={approvalNotifications.pendingCounts ?? (selectedProjectId ? { [selectedProjectId]: pendingApprovals.length } : {})}
         selectedId={selectedProjectId}
@@ -826,22 +1235,22 @@ export function StudioDashboard({
           setSelectedProjectId(id);
           if (approvalNotifications.pendingCounts?.[id]) setActiveTab("approvals");
         }}
-        onOpenAddWizard={() => { if (!creatingSample) setAddWizardOpen(true); }}
+        onOpenAddWizard={() => setAddWizardOpen(true)}
         onOpenMultiExport={() => setMultiExportOpen(true)}
         onRemoveProject={(project) => void handleRemoveProject(project)}
         onToggleTheme={toggleTheme}
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="relative flex min-w-0 flex-col lg:min-h-0 lg:overflow-hidden">
+      <main className="relative flex min-w-0 flex-1 flex-col lg:min-h-0 lg:overflow-hidden">
         {loadingProjects ? (
           <div className="flex flex-1 items-center justify-center gap-2 p-10 text-sm text-muted-foreground">
             <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
             正在加载项目工作台...
           </div>
         ) : !selectedProject ? (
-          <div className="flex flex-1 items-center justify-center p-8">
-            {projectsLoadError ? (
+          projectsLoadError ? (
+            <div className="flex flex-1 items-center justify-center p-8">
               <div className="w-full max-w-md space-y-3 text-center">
                 <Alert variant="destructive" role="alert">
                   {projectsLoadError}
@@ -858,43 +1267,222 @@ export function StudioDashboard({
                   重新加载项目列表
                 </Button>
               </div>
-            ) : (
-              <div className="max-w-sm space-y-4 text-center">
-                <div className="mx-auto flex size-11 items-center justify-center rounded-[10px] border border-border bg-card">
-                  <FolderPlus className="size-5 text-foreground" aria-hidden="true" />
+            </div>
+          ) : !emptyDraftRoot ? (
+            <div className="scroll-area flex flex-1 flex-col overflow-x-hidden overflow-y-auto px-5 py-8 sm:px-8 sm:pb-20">
+              <div className="mx-auto my-auto w-full max-w-3xl text-center">
+                <WorkspaceIllustration />
+                <h1 className="mt-7 text-[clamp(1.65rem,3vw,2.35rem)] font-semibold leading-snug tracking-tight text-balance">
+                  <span className="sr-only">RepoSpace — </span><span className="inline-block">让网页 AI 接管</span><span className="inline-block">你的本地编程工作流</span>
+                </h1>
+                <p className="mx-auto mt-4 mb-8 max-w-[36rem] text-sm leading-7 text-balance text-muted-foreground sm:text-base">
+                  让 Gemini、ChatGPT 直接读取本地项目，调用 Codex、Claude Code、Antigravity 编写代码、执行测试和完成任务。
+                </p>
+
+                {nativePickerSupported ? (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap justify-center gap-3 max-[360px]:flex-col">
+                      <Button
+                        size="lg"
+                        disabled={emptyPicking || emptyCreatingSample}
+                        onClick={() => void handleEmptyPickFolder()}
+                      >
+                        <FolderOpen className="size-4" aria-hidden="true" />
+                        {emptyPicking ? "正在选择..." : "选择文件夹"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={emptyPicking || emptyCreatingSample}
+                        size="lg"
+                        onClick={() => void handleEmptyTrySample()}
+                      >
+                        <FlaskConical className="size-4" aria-hidden="true" />
+                        {emptyCreatingSample ? "正在创建副本..." : "试用隔离示例"}
+                      </Button>
+                    </div>
+
+                    {!emptyManualOpen ? (
+                      <div>
+                        <button
+                          ref={manualPathTriggerRef}
+                          type="button"
+                          onClick={() => {
+                            setEmptyManualOpen(true);
+                            setEmptyError(null);
+                            window.requestAnimationFrame(() => emptyManualInputRef.current?.focus());
+                          }}
+                          className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground underline decoration-border underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          或手动输入本地路径
+                        </button>
+                      </div>
+                    ) : (
+                      <form
+                        onSubmit={handleEmptyManualSubmit}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                            event.preventDefault();
+                            cancelManualPath();
+                          }
+                        }}
+                        className="mx-auto max-w-lg space-y-2 pt-1 text-left"
+                        noValidate
+                      >
+                        <div className="flex items-center gap-2">
+                          <Input
+                            ref={emptyManualInputRef}
+                            id="empty-manual-project-root"
+                            type="text"
+                            value={emptyManualPath}
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            aria-label="项目根目录绝对路径"
+                            placeholder={
+                              session.platform === "win32"
+                                ? "输入项目绝对路径，如 C:\\Users\\you\\projects\\my-app"
+                                : "输入项目绝对路径，如 /Users/you/projects/my-app"
+                            }
+                            onChange={(e) => {
+                              setEmptyManualPath(e.target.value);
+                              if (emptyError) setEmptyError(null);
+                            }}
+                            className="flex-1 font-mono text-xs"
+                          />
+                          <Button type="submit" className="shrink-0">
+                            继续
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="取消手动输入"
+                            onClick={cancelManualPath}
+                          >
+                            <X className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                ) : (
+                  <form onSubmit={handleEmptyManualSubmit} className="mx-auto max-w-lg space-y-4 pt-1 text-left" noValidate>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        ref={emptyManualInputRef}
+                        id="empty-manual-project-root"
+                        type="text"
+                        value={emptyManualPath}
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        aria-label="项目根目录绝对路径"
+                        placeholder={
+                          session.platform === "win32"
+                            ? "粘贴项目绝对路径，如 C:\\Users\\you\\projects\\my-app"
+                            : "粘贴项目绝对路径，如 /Users/you/projects/my-app"
+                        }
+                        onChange={(e) => {
+                          setEmptyManualPath(e.target.value);
+                          if (emptyError) setEmptyError(null);
+                        }}
+                        className="flex-1 font-mono text-xs"
+                      />
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-3 max-[360px]:flex-col">
+                      <Button type="submit" size="lg" disabled={emptyCreatingSample}>
+                        <FolderOpen className="size-4" aria-hidden="true" />
+                        选择文件夹
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={emptyCreatingSample}
+                        size="lg"
+                        onClick={() => void handleEmptyTrySample()}
+                      >
+                        <FlaskConical className="size-4" aria-hidden="true" />
+                        {emptyCreatingSample ? "正在创建副本..." : "试用隔离示例"}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="mt-8">
+                  <details className="studio-disclosure mx-auto max-w-lg text-center">
+                    <summary className="mx-auto inline-flex select-none items-center gap-2 rounded px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <ShieldCheck className="size-4" aria-hidden="true" />
+                      按项目授权，默认只读，关键操作可审批
+                      <ChevronDown className="disclosure-chevron size-3.5" aria-hidden="true" />
+                    </summary>
+                    <ul className="mt-2 space-y-2 rounded-xl border border-border bg-card p-4 text-left text-xs leading-relaxed text-muted-foreground">
+                      <li>
+                        <strong className="font-medium text-foreground">极致只读（默认）：</strong>
+                        仅检索所选目录并拦截 <code className="font-mono">.env</code> / <code className="font-mono">.ssh</code>，不可写入或执行命令。
+                      </li>
+                      <li>
+                        <strong className="font-medium text-foreground">只读 + Docker 沙箱：</strong>
+                        仅在过滤敏感文件的无网副本中运行测试，无法写回原目录。
+                      </li>
+                      <li>
+                        <strong className="font-medium text-foreground">沙箱 + 本地 Agent Handoff：</strong>
+                        需另行安装并配置 Codex / Claude Code / Antigravity；关键操作可本机审批（受项目策略与 Agent 自身规则约束）。
+                      </li>
+                      <li>
+                        <strong className="font-medium text-foreground">工作区直改：</strong>
+                        允许已授权客户端直接修改项目文件，无需逐次确认（支持撤销）。
+                      </li>
+                      <li>本地 Agent 需另行安装、配置并启用。RepoSpace 不提供宿主机 Shell 或桌面遥控。</li>
+                    </ul>
+                  </details>
                 </div>
-                <div className="space-y-1.5">
-                  <h1 className="text-[15px] font-semibold tracking-tight">欢迎使用 RepoSpace Studio</h1>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    选择一个本地目录，或创建一份独立的示例副本。向导默认使用极致只读，确认后才会添加项目。
-                  </p>
-                </div>
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button disabled={creatingSample} onClick={() => setAddWizardOpen(true)}>
-                    <FolderPlus className="size-4" aria-hidden="true" />
-                    添加映射项目
-                  </Button>
-                  <Button variant="outline" disabled={creatingSample} onClick={() => void trySample()}>
-                    {creatingSample ? "正在创建副本…" : "试用示例项目"}
-                  </Button>
-                </div>
-                {sampleError && <Alert variant="destructive" role="alert">{sampleError}</Alert>}
+                {emptyError && (
+                  <Alert variant="destructive" role="alert" className="text-left">
+                    {emptyError}
+                  </Alert>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="scroll-area flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:pt-4 sm:pb-8">
+              <div className="mx-auto w-full max-w-[54rem] space-y-6">
+                <header className="space-y-2">
+                  <h1 className="text-2xl font-semibold tracking-tight">配置并启动项目</h1>
+                  <p className="text-sm text-muted-foreground">选择 AI 如何访问这个目录。默认仅允许读取，你可以随时调整权限。</p>
+                </header>
+
+                <ProjectSetupComposer
+                  mode="empty"
+                  resetKey={emptyDraftRoot}
+                  initialProjectRoot={emptyDraftRoot}
+                  suggestedPort={suggestedNextPort}
+                  nativePickerSupported={nativePickerSupported}
+                  platform={session.platform}
+                  trustedRelayBaseUrl={session.trustedRelayBaseUrl}
+                  onCancel={resetEmptyDraft}
+                  onCleared={resetEmptyDraft}
+                  onCreated={(created, autoStarted) => {
+                    resetEmptyDraft();
+                    handleProjectCreated(created, autoStarted);
+                  }}
+                />
+              </div>
+            </div>
+          )
         ) : !isProjectReady || !formValues ? (
           <>
-            <header className="shrink-0 border-b border-border">
+            <header className={cn("shrink-0 border-b", isCliVisual ? "cli-header-bar" : "border-border bg-background")}>
               <div className="flex h-12 items-center gap-3 px-5">
-                <h1 className="min-w-0 max-w-[50%] truncate text-[15px] font-semibold tracking-tight">
+                <h1 className="min-w-0 max-w-[50%] truncate text-sm font-semibold tracking-tight">
                   {selectedProject.name}
                 </h1>
+                {isCliVisual && <span className="cli-badge shrink-0">CLI</span>}
                 <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status">
                   <RefreshCw className="size-3 animate-spin" aria-hidden="true" />
                   正在读取项目状态...
                 </span>
                 <span
-                  className="hidden min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground sm:block"
+                  className="hidden min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground sm:block"
                   title={selectedProject.projectRoot}
                 >
                   {selectedProject.projectRoot}
@@ -930,13 +1518,15 @@ export function StudioDashboard({
         ) : (
           <>
             {/* Selected Project Top Bar */}
-            <header className="shrink-0 border-b border-border bg-background">
-              <div className="flex h-12 items-center gap-3 px-5">
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <h1 className="min-w-0 max-w-[50%] truncate text-[15px] font-semibold tracking-tight">
+            <header className={cn("shrink-0 border-b", isCliVisual ? "cli-header-bar" : "border-border bg-background")}>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 pt-5 pb-3 sm:flex-nowrap sm:px-7">
+                <div className={cn("flex min-w-0 flex-1 items-center gap-2.5", !hasStackControl && "max-sm:basis-full")}>
+                  <h1 title={selectedProject.name} className="min-w-0 truncate text-xl font-semibold tracking-tight sm:max-w-[55%]">
                     {selectedProject.name}
                   </h1>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
+                  {isCliVisual && <span className="cli-badge shrink-0">CLI</span>}
+                  <span title={isRunning && status?.runtimePid ? `PID ${status.runtimePid}` : undefined}
+                    className="inline-flex shrink-0 items-center gap-1.5 text-xs">
                     <StatusDot
                       tone={isRunning ? "success" : "neutral"}
                       className={isRunning ? "ring-[3px] ring-status-success/20" : undefined}
@@ -944,27 +1534,21 @@ export function StudioDashboard({
                     <span className={isRunning ? "text-foreground" : "text-muted-foreground"}>
                       {isLegacyBridge ? (isRunning ? "旧版服务运行中" : "旧版 Relay 运行中") : isRunning ? "运行中" : "已停止"}
                     </span>
-                    <span className="font-mono tabular-nums text-muted-foreground">
-                      :{isRunning ? (status?.configSummary?.port ?? selectedProject.port) : selectedProject.port}
+                    <span className={cn("font-mono tabular-nums text-muted-foreground", hasStackControl && isRunning && "max-[430px]:sr-only")}>
+                      :{isRunning ? (status?.configSummary?.port ?? selectedProject.port) : (selectedProject.savedPort ?? selectedProject.port)}
                     </span>
                   </span>
-                  <span className="hidden shrink-0 text-xs text-muted-foreground md:inline">
-                    {presetShortLabel(selectedProject.clientPreset)}
+                  <span className="hidden shrink-0 border-l pl-3 text-xs text-muted-foreground xl:inline">
+                    {projectModeSummaryLabel(selectedProject, status)}
                     <span className="mx-1.5 text-border" aria-hidden="true">
                       /
                     </span>
-                    {safetyShortLabel(selectedProject.safetyMode)}
-                  </span>
-                  <span
-                    className="hidden min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/80 xl:block"
-                    title={selectedProject.projectRoot}
-                  >
-                    {selectedProject.projectRoot}
+                    {safetyShortLabel(activeMode)}
                   </span>
                 </div>
 
                 {/* Primary Lifecycle Actions */}
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className={cn("ml-auto flex shrink-0 items-center gap-2", !hasStackControl && "max-sm:w-full max-sm:[&>button+button]:flex-1")}>
                   <Button
                     variant="ghost"
                     size="icon-sm"
@@ -985,29 +1569,39 @@ export function StudioDashboard({
                         <Button
                           variant="outline"
                           size="sm"
-                          title="轮换 Bearer Token 并重启"
+                          title={isSelectedOAuthRelay ? "轮换 Worker Relay 配对密钥并重启" : "轮换 Bearer Token 并重启"}
                           disabled={busyAction !== null}
                           onClick={() => void handleRotate()}
                         >
                           <KeyRound className="size-3.5" aria-hidden="true" />
-                          <span className="sr-only sm:not-sr-only">
+                          <span className={hasStackControl ? "max-[379px]:sr-only" : "max-[340px]:sr-only"}>
                             {busyAction === "rotate" ? "轮换中..." : "轮换密钥"}
                           </span>
                         </Button>
                       )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        title="停止 MCP 服务"
-                        disabled={busyAction !== null}
-                        onClick={() => void handleStop()}
-                      >
-                        <Square className="size-3.5" aria-hidden="true" />
-                        <span className="sr-only sm:not-sr-only">
+                      {!hasStackControl && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          title="停止 MCP 服务"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleStop()}
+                        >
+                          <Square className="size-3.5" aria-hidden="true" />
                           {busyAction === "stop" ? "停止中..." : "停止服务"}
-                        </span>
-                      </Button>
+                        </Button>
+                      )}
                     </>
+                  ) : hasStackControl ? null : cannotRestartSelectedInStudio ? (
+                    <Button variant="outline" size="sm" onClick={() => focusTab("connect")}>
+                      <Terminal className="size-3.5" aria-hidden="true" />
+                      CLI 启动指引
+                    </Button>
+                  ) : needsRelay ? (
+                    <Button size="sm" variant="outline" onClick={openModeConfig}>
+                      <SlidersHorizontal className="size-4" aria-hidden="true" />
+                      配置中继地址
+                    </Button>
                   ) : (
                     <Button size="sm" disabled={busyAction !== null} onClick={() => void executeStart(false)}>
                       <Play className="size-3.5" aria-hidden="true" />
@@ -1017,12 +1611,12 @@ export function StudioDashboard({
                 </div>
               </div>
 
-              {/* Accessible 3-Tab Strip */}
+              {/* Accessible 4-Tab Strip */}
               <div
                 role="tablist"
                 aria-label="项目工作区视图"
                 onKeyDown={handleTabKeyDown}
-                className="studio-tablist flex h-9 items-stretch gap-0.5 px-3"
+                className="studio-tablist flex h-11 items-stretch gap-1 px-2 sm:gap-3 sm:px-5"
               >
                 {WORKSPACE_TABS.map((tab) => {
                   const selected = activeTab === tab.id;
@@ -1040,29 +1634,45 @@ export function StudioDashboard({
                       tabIndex={selected ? 0 : -1}
                       onClick={() => setActiveTab(tab.id)}
                       className={cn(
-                        "studio-tab inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium transition-colors",
+                        "studio-tab inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium max-sm:flex-1 max-[360px]:text-xs sm:gap-2 transition-colors",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         selected ? "text-foreground" : "text-muted-foreground hover:text-foreground"
                       )}
                     >
-                      {tab.icon}
+                      <span className="hidden sm:inline">{tab.icon}</span>
                       <span>{tab.label}</span>
                       {tab.id === "approvals" && pendingApprovals.length > 0 && (
-                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-danger px-1 font-mono text-[10px] font-semibold tabular-nums text-white">
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-danger px-1 font-mono text-xs font-semibold tabular-nums text-white">
                           {pendingApprovals.length}
                           <span className="sr-only">项等待审批</span>
                         </span>
                       )}
-                      {tab.id === "audit" && (
+                      {tab.id === "approvals" && pendingApprovals.length === 0 && activeHandoffTasks.length > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 font-mono text-xs font-semibold tabular-nums text-foreground">
+                          {activeHandoffTasks.length}
+                          <span className="sr-only">个任务进行中</span>
+                        </span>
+                      )}
+                      {tab.id === "config" && isFormDirty && (
                         <>
-                          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{auditTotal}</span>
-                          {hasUnseenDenied && (
-                            <>
-                              <StatusDot tone="danger" />
-                              <span className="sr-only">（有新的策略拦截记录）</span>
-                            </>
-                          )}
+                          <StatusDot tone="warning" />
+                          <span className="sr-only">（有未保存的配置更改）</span>
                         </>
+                      )}
+                      {tab.id === "audit" && (
+                        auditDisabled ? (
+                          <span className="hidden text-xs font-normal text-muted-foreground sm:inline">未开启</span>
+                        ) : (
+                          <>
+                            <span className="font-mono text-xs tabular-nums text-muted-foreground">{auditTotal}</span>
+                            {hasUnseenDenied && (
+                              <>
+                                <StatusDot tone="danger" />
+                                <span className="sr-only">（有新的策略拦截记录）</span>
+                              </>
+                            )}
+                          </>
+                        )
                       )}
                     </button>
                   );
@@ -1086,6 +1696,17 @@ export function StudioDashboard({
                   {pendingApprovals.length > 1 && "（共 " + pendingApprovals.length + " 项）"}
                 </span>
                 <Button size="xs" onClick={() => focusTab("approvals")}>去审批</Button>
+              </Alert>
+            )}
+
+            {pendingApprovals.length === 0 && activeHandoffTasks.length > 0 && activeTab !== "approvals" && (
+              <Alert variant="info" role="status" className="flex shrink-0 items-center gap-3 rounded-none border-x-0 border-t-0 px-5 py-2">
+                <Bot className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  {providerLabel(activeHandoffTasks[0].providerId)} 正在执行委派任务：{activeHandoffTasks[0].title}
+                  {activeHandoffTasks.length > 1 && `（共 ${activeHandoffTasks.length} 个进行中）`}
+                </span>
+                <Button size="xs" variant="outline" onClick={() => focusTab("approvals")}>查看进度</Button>
               </Alert>
             )}
 
@@ -1122,13 +1743,13 @@ export function StudioDashboard({
                       ? undefined
                       : tab.id === "audit" || tab.id === "config"
                         ? "relative lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden"
-                        : "scroll-area lg:min-h-0 lg:flex-1 lg:overflow-y-auto [scrollbar-gutter:stable]"
+                        : "scroll-area lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[scrollbar-gutter:stable_both-edges]"
                   }
                 >
                   {selected && (
                   <PanelErrorBoundary resetKey={selectedProject.id + ":" + tab.id}>
                   {tab.id === "connect" && !isLegacyBridge && (
-                    <div className="px-5 py-6 lg:px-8 lg:py-8">
+                    <div className="studio-width studio-page">
                       <ConnectTab
                         project={selectedProject}
                         status={status}
@@ -1147,10 +1768,22 @@ export function StudioDashboard({
                         relayProxyUrl={formValues.relayProxyUrl}
                         relayConnectorId={formValues.relayConnectorId}
                         relayUrlApproved={formValues.relayUrlApproved}
-                        onStart={() => void executeStart(isRunning)}
+                        platform={session.platform}
+                        auditDisabled={auditDisabled}
+                        auditEntries={auditEntries}
+                        auditStats={auditStats}
+                        handoffConfigured={handoffConfigured}
+                        handoff={handoff}
+                        serviceAction={serviceProject.current === selectedProject.id &&
+                          (busyAction === "start" || busyAction === "stop" || busyAction === "rotate") ? busyAction : null}
+                        onStart={() => void executeStart(false)}
+                        onStop={() => void handleStop()}
                         onToggleSecrets={() => void handleToggleSecrets()}
                         onExportConfig={() => void handleExportConfig()}
-                        onGoConfig={() => focusTab("config")}
+                        onGoConfig={openModeConfig}
+                        onGoApprovals={() => focusTab("approvals")}
+                        onGoAudit={() => focusTab("audit")}
+                        onRefreshAudit={() => void refreshAuditOnly(false)}
                       />
                     </div>
                   )}
@@ -1158,10 +1791,11 @@ export function StudioDashboard({
                   {selected && tab.id === "approvals" && (
                     <ApprovalCenter
                       handoff={handoff}
+                      clientPreset={selectedProject.clientPreset}
                       configured={handoffConfigured}
                       running={isRunning}
                       notifications={approvalNotifications}
-                      onGoConfig={() => focusTab("config")}
+                      onGoConfig={openModeConfig}
                     />
                   )}
 
@@ -1175,9 +1809,12 @@ export function StudioDashboard({
                       busyAction={busyAction}
                       dirty={isFormDirty}
                       nativePickerSupported={nativePickerSupported}
+                      platform={session.platform}
                       onChange={handleFormPatch}
                       onPresetChange={handlePresetChange}
+                      onConvertMode={(mode) => void handleConvertMode(mode)}
                       onInspect={() => void loadProjectContext(selectedProject, revealSecrets, false)}
+                      onSaveOnly={() => void handleSaveConfigOnly()}
                       onApplyAndStart={(event) => {
                         event.preventDefault();
                         void executeStart(isRunning);
@@ -1189,8 +1826,21 @@ export function StudioDashboard({
 
                   {selected && tab.id === "audit" && (
                     auditDisabled ? (
-                      <div className="p-5">
-                        <Alert variant="info">{auditHint(activeMode, status?.configSummary?.auditEnabled)}</Alert>
+                      <div className="scroll-area flex-1 overflow-y-auto">
+                        <div className="studio-width studio-page">
+                          <EmptyState
+                            icon={ShieldCheck}
+                            title="此项目未开启安全审计"
+                            action={
+                              <Button variant="outline" onClick={() => focusTab("config")}>
+                                <SlidersHorizontal className="size-4" aria-hidden="true" />
+                                查看权限设置
+                              </Button>
+                            }
+                          >
+                            {auditHint(activeMode, status?.configSummary?.auditEnabled)}
+                          </EmptyState>
+                        </div>
                       </div>
                     ) : (
                       <AuditTab
@@ -1212,27 +1862,15 @@ export function StudioDashboard({
         )}
       </main>
 
-      <NoticeToasts toasts={toasts} onDismiss={dismissToast} />
-
       {/* Modals */}
       <AddProjectWizardModal
-        initialProjectRoot={sampleRoot}
         open={addWizardOpen}
         suggestedPort={suggestedNextPort}
         nativePickerSupported={nativePickerSupported}
         platform={session.platform}
         trustedRelayBaseUrl={session.trustedRelayBaseUrl}
-        onClose={() => { setAddWizardOpen(false); setSampleRoot(""); }}
-        onCreated={(created, autoStarted) => {
-          void refreshProjects({ selectId: created.id });
-          setActiveTab("connect");
-          pushNotice(
-            "success",
-            autoStarted
-              ? `项目「${created.name}」已添加并启动（:${created.port}），直接按下方步骤接入客户端。`
-              : `项目「${created.name}」已添加到工作台（:${created.port}），点击「启动服务」即可开始使用。`
-          );
-        }}
+        onClose={() => setAddWizardOpen(false)}
+        onCreated={handleProjectCreated}
       />
 
       <MultiExportModal
@@ -1283,7 +1921,7 @@ export function StudioDashboard({
               </div>
               <div className="space-y-1">
                 <div className="text-muted-foreground">本地目录（不会被删除）</div>
-                <div className="break-all rounded bg-background px-2 py-1 font-mono text-[11px] text-foreground">
+                <div className="break-all rounded bg-background px-2 py-1 font-mono text-xs text-foreground">
                   {projectToRemove.projectRoot}
                 </div>
               </div>
@@ -1305,12 +1943,12 @@ function NoticeToasts({ toasts, onDismiss }: { toasts: ToastNotice[]; onDismiss:
     <div
       aria-live="polite"
       aria-relevant="additions"
-      className="pointer-events-none fixed inset-x-4 top-14 z-50 flex flex-col items-end gap-2 sm:left-auto sm:right-5 sm:w-[22rem]"
+      className="scroll-area flex max-h-[25dvh] shrink-0 flex-col gap-2 overflow-y-auto p-3 empty:hidden"
     >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="studio-toast pointer-events-auto flex w-full items-start gap-2.5 rounded-[10px] border border-border bg-surface-elevated px-3.5 py-2.5 text-xs shadow-lg"
+          className="studio-toast mx-auto flex w-full max-w-lg shrink-0 items-start gap-2.5 rounded-xl border bg-surface-elevated px-3.5 py-3 text-sm shadow-xs"
         >
           <StatusDot tone={toast.variant === "success" ? "success" : "neutral"} className="mt-1.5" />
           <p className="min-w-0 flex-1 leading-relaxed text-foreground [overflow-wrap:anywhere]">{toast.text}</p>

@@ -30,9 +30,10 @@ export const bridgeHelp = `repospace bridge <start|status|stop|rotate> --project
   --public-base-url <url>        Required for external
   --relay-base-url <url>         Required for worker-relay
   --relay-auth-mode <mode>       bearer or oauth
-  --client-preset <preset>       gemini-superassistant, gemini-devmode, local-cli, chatgpt
+  --client-preset <preset>       local-cli, public, gemini-superassistant, gemini-devmode, chatgpt
+                                 public requires Worker Relay + OAuth
   --redact                       Mask the saved token in output (default)
-  --show-token                   Reveal the token in start, status or rotate output`;
+  --show-token                   Reveal a static Bearer token in start, status or rotate output`;
 
 export async function runBridge([action, ...args]) {
   if (!["start", "status", "stop", "rotate"].includes(action)) throw new Error(bridgeHelp);
@@ -54,7 +55,7 @@ export async function runBridge([action, ...args]) {
     options[key.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
   }
   if (options.host && options.host !== "127.0.0.1") throw new Error("Bridge must bind to 127.0.0.1.");
-  if (action === "start") options.tunnel ??= "none";
+  if (action === "start" && options.clientPreset !== "public") options.tunnel ??= "none";
   if (options.relayBaseUrl) options.trustedRelayBaseUrls = [options.relayBaseUrl];
 
   const controller = await import("../dist/control/bridgeController.js");
@@ -63,11 +64,18 @@ export async function runBridge([action, ...args]) {
     result = await controller.stopBridge(options);
   } else if (action === "status") {
     result = await controller.getBridgeStatus({ ...options, includeSecret: Boolean(showToken) });
-    if (result.running && !showToken) result.token = "REDACTED";
+    if (result.relayAuthMode === "oauth" || (result.running && !showToken)) result.token = "REDACTED";
   } else {
+    const unrestorableFlags = controller.collectUnrestorableCliFlags(Object.keys(flags));
+    options.managedBy = "cli";
+    options.cliMeta = {
+      ...(options.clientPreset ? { explicitPreset: options.clientPreset } : {}),
+      unrestorableFlags,
+      canRestartInStudio: unrestorableFlags.length === 0
+    };
     const run = action === "start" ? controller.startBridge : controller.rotateBridge;
     const state = await run(options);
-    result = showToken ? state : { ...state, token: "REDACTED" };
+    result = showToken && state.tunnel?.relayAuthMode !== "oauth" ? state : { ...state, token: "REDACTED" };
   }
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }

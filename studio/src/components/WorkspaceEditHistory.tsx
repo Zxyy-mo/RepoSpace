@@ -1,6 +1,13 @@
 import * as React from "react";
-import { getWorkspaceEdit, listWorkspaceEdits, undoWorkspaceEdit, type WorkspaceChange, type WorkspaceChangeDetail } from "@/lib/api";
-import { Button } from "./ui";
+import {
+  getWorkspaceEdit,
+  listWorkspaceEdits,
+  undoWorkspaceEdit,
+  type WorkspaceChange,
+  type WorkspaceChangeDetail
+} from "@/lib/api";
+import { ChevronDown, History, RefreshCw } from "lucide-react";
+import { Alert, Badge, Button } from "./ui";
 
 const operationLabel = { create: "新增", modify: "修改", delete: "删除" };
 const changeStatus = { applied: "已保存", interrupted: "部分文件需处理", rolled_back: "已恢复" };
@@ -30,65 +37,120 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="mt-3 space-y-2">
+    <div className="mt-4 space-y-3">
       <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void perform(refresh)}>
+        {history ? (
+          <RefreshCw aria-hidden="true" className="size-4" />
+        ) : (
+          <History aria-hidden="true" className="size-4" />
+        )}
         {history ? "刷新变更记录" : "查看变更记录"}
       </Button>
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      {history?.length === 0 && <p className="text-xs text-muted-foreground">暂无最近变更。</p>}
+      {error && (
+        <Alert role="alert" variant="destructive">
+          {error}
+        </Alert>
+      )}
+      {history?.length === 0 && (
+        <p role="status" className="rounded-xl bg-secondary/60 px-4 py-3 text-sm text-muted-foreground">
+          暂无最近变更。
+        </p>
+      )}
       {history && history.length > 0 && (
-        <ul className="space-y-1">
+        <ul className="divide-y rounded-xl border bg-card">
           {history.map((change) => (
             <li key={change.changeId}>
-              <Button type="button" variant="ghost" size="sm" className="h-auto whitespace-normal text-left" disabled={pending}
-                onClick={() => void perform(async () => {
-                  setDetail(await getWorkspaceEdit(projectId, change.changeId));
-                  setUndoId(undefined);
-                  setConfirmation(false);
-                })}>
-                {new Date(change.createdAt * 1000).toLocaleString()} · {changeStatus[change.status]} · {change.changes.length} 个文件
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-pressed={detail?.change.changeId === change.changeId}
+                className="h-auto w-full flex-wrap justify-start py-3 text-left whitespace-normal aria-pressed:bg-selected"
+                disabled={pending}
+                onClick={() =>
+                  void perform(async () => {
+                    setDetail(await getWorkspaceEdit(projectId, change.changeId));
+                    setUndoId(undefined);
+                    setConfirmation(false);
+                  })
+                }
+              >
+                <span className="tabular-nums">{new Date(change.createdAt * 1000).toLocaleString()}</span>
+                <span className="text-xs text-muted-foreground">{change.changes.length} 个文件</span>
+                <Badge variant={change.status === "interrupted" ? "warning" : "secondary"} className="ml-auto">
+                  {changeStatus[change.status]}
+                </Badge>
               </Button>
             </li>
           ))}
         </ul>
       )}
       {detail && (
-        <div className="space-y-3 rounded-md border p-3">
-          {detail.change.conflicts?.map((relative) => <p key={relative} className="break-all text-xs">需要检查 {relative}</p>)}
+        <div className="studio-panel space-y-3 p-4">
+          {detail.change.conflicts?.map((relative) => (
+            <p key={relative} className="break-all text-xs">
+              需要检查 {relative}
+            </p>
+          ))}
           {detail.files.map((file, index) => (
-            <details key={file.path}>
-              <summary className="break-all text-xs">{operationLabel[detail.change.changes[index].action]} {file.path}</summary>
+            <details key={file.path} className="studio-disclosure">
+              <summary className="flex items-center gap-2 py-1 text-sm">
+                <ChevronDown className="disclosure-chevron size-4 shrink-0" aria-hidden="true" />
+                <Badge>{operationLabel[detail.change.changes[index].action]}</Badge>
+                <code className="break-all text-xs">{file.path}</code>
+              </summary>
               <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
                 {(["before", "after"] as const).map((side) => (
                   <div key={side} className="min-w-0">
                     <p className="text-xs text-muted-foreground">
-                      {side === "before" ? "修改前" : "修改后"}{file[`${side}Truncated`] ? "（节选）" : ""}
+                      {side === "before" ? "修改前" : "修改后"}
+                      {file[`${side}Truncated`] ? "（节选）" : ""}
                     </p>
-                    <pre className="max-h-48 overflow-auto bg-muted p-2 text-xs">{file[side] ?? "—"}</pre>
+                    <pre className="code-surface mt-1 max-h-48 overflow-auto rounded-md border p-3 text-xs leading-5">
+                      {file[side] ?? "—"}
+                    </pre>
                   </div>
                 ))}
               </div>
             </details>
           ))}
-          {detail.change.status === "applied" && detail.change.changes.length > 0 && (
-            confirmation ? (
+          {detail.change.status === "applied" &&
+            detail.change.changes.length > 0 &&
+            (confirmation ? (
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={pending}
-                  onClick={() => void perform(async () => {
-                    const id = undoId ?? crypto.randomUUID();
-                    setUndoId(id);
-                    await undoWorkspaceEdit(projectId, detail.change.changeId, id);
-                    setDetail(undefined);
-                    setConfirmation(false);
-                    await refresh();
-                  })}>确认撤销</Button>
-                <Button type="button" variant="ghost" size="sm" disabled={pending}
-                  onClick={() => setConfirmation(false)}>取消</Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() =>
+                    void perform(async () => {
+                      const id = undoId ?? crypto.randomUUID();
+                      setUndoId(id);
+                      await undoWorkspaceEdit(projectId, detail.change.changeId, id);
+                      setDetail(undefined);
+                      setConfirmation(false);
+                      await refresh();
+                    })
+                  }
+                >
+                  确认撤销
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={pending}
+                  onClick={() => setConfirmation(false)}
+                >
+                  取消
+                </Button>
               </div>
             ) : (
-              <Button type="button" variant="outline" size="sm" onClick={() => setConfirmation(true)}>撤销这批变更</Button>
-            )
-          )}
+              <Button type="button" variant="outline" size="sm" onClick={() => setConfirmation(true)}>
+                撤销这批变更
+              </Button>
+            ))}
         </div>
       )}
     </div>

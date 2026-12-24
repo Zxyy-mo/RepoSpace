@@ -1,7 +1,9 @@
+import { EmptyState } from "./Brand";
 import * as React from "react";
 import {
   BellOff,
   BellRing,
+  ChevronDown,
   CircleStop,
   Clock,
   FilePenLine,
@@ -16,7 +18,8 @@ import {
   Trash2
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { HandoffPermission, HandoffTask } from "@/lib/api";
+import type { ClientPreset, HandoffPermission, HandoffTask } from "@/lib/api";
+import { approvalClientLabel } from "@/lib/connection";
 import { PROVIDER_LABEL, type ApprovalNotifications, type HandoffController } from "@/lib/handoff";
 import { cn } from "@/lib/utils";
 import { Alert, Badge, Button, StatusDot, type BadgeVariant } from "./ui";
@@ -125,12 +128,12 @@ function DiffView({ diff }: { diff: NonNullable<HandoffPermission["diffs"]>[numb
   const shown = lines.slice(0, 60);
   return (
     <div className="overflow-hidden rounded-md border border-border">
-      <div className="flex items-center gap-2 border-b border-border bg-secondary/60 px-2.5 py-1 font-mono text-[11px]">
+      <div className="flex items-center gap-2 border-b border-border bg-secondary/60 px-2.5 py-1 font-mono text-xs">
         <span className="min-w-0 flex-1 truncate" title={diff.path}>{diff.path}</span>
         {diff.oldText === undefined && <Badge variant="info">新文件</Badge>}
         {diff.truncated && <span className="text-muted-foreground">内容过长，已截断</span>}
       </div>
-      <pre className="max-h-64 overflow-auto py-1 font-mono text-[11.5px] leading-5">
+      <pre className="max-h-64 overflow-auto py-1 font-mono text-xs leading-5">
         {shown.map((line, index) => (
           <div
             key={index}
@@ -156,12 +159,14 @@ function DiffView({ diff }: { diff: NonNullable<HandoffPermission["diffs"]>[numb
 
 function ApprovalCard({
   task,
+  clientLabel,
   now,
   busy,
   onDecide,
   onCancel
 }: {
   task: HandoffTask;
+  clientLabel: string;
   now: number;
   busy: boolean;
   onDecide: (taskId: string, id: string, decision: "allow" | "deny" | "trust-task") => void;
@@ -177,7 +182,7 @@ function ApprovalCard({
   return (
     <article
       aria-labelledby={headingId}
-      className="space-y-3 rounded-[10px] border border-status-warning/50 bg-card p-4 shadow-xs"
+      className="studio-panel space-y-3 border-status-warning/50 p-5"
     >
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={meta.variant}>
@@ -241,7 +246,7 @@ function ApprovalCard({
         </p>
         {task.prompt && (
           <details>
-            <summary className="cursor-pointer">查看 Gemini 提交的原始指令</summary>
+            <summary className="cursor-pointer">查看来自「{clientLabel}」的原始指令</summary>
             <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words text-foreground">{task.prompt}</p>
           </details>
         )}
@@ -267,7 +272,7 @@ function ApprovalCard({
         )}
       </div>
       {p.canTrustTask && (
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           「信任本次任务」会自动允许这个任务之后的全部请求（包括执行命令），直到任务结束；新任务仍会询问，可随时恢复逐次确认。
         </p>
       )}
@@ -339,25 +344,28 @@ function TaskRow({
           {files.length > 5 && ` 等 ${files.length} 个文件`}
         </p>
       )}
-      <p className="font-mono text-[11px] text-muted-foreground">{task.taskId}</p>
+      <p className="font-mono text-xs text-muted-foreground">{task.taskId}</p>
     </li>
   );
 }
 
 export function ApprovalCenter({
   handoff,
+  clientPreset,
   configured,
   running,
   notifications,
   onGoConfig
 }: {
   handoff: HandoffController;
+  clientPreset?: ClientPreset;
   configured: boolean;
   running: boolean;
   notifications: ApprovalNotifications;
   onGoConfig: () => void;
 }) {
   const now = useNow();
+  const clientLabel = approvalClientLabel(clientPreset);
   const { state, error, busy } = handoff;
   const tasks = state?.tasks ?? [];
   const unmanagedQueued = state?.unmanagedQueued ?? [];
@@ -369,12 +377,12 @@ export function ApprovalCenter({
   const cancel = state?.legacyBackend ? undefined : (taskId: string) => void handoff.cancel(taskId);
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-6 lg:px-8 lg:py-8">
+    <div className="studio-width studio-page space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">任务审批</h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Gemini 提交给本地 Agent 的任务在这里请求许可。审批只能在本机完成，Gemini 无法替你批准。
+          <h2 className="text-xl font-semibold tracking-tight">任务审批</h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            在本机审批来自「{clientLabel}」的任务请求。客户端无法代你批准。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -387,37 +395,14 @@ export function ApprovalCenter({
         </div>
       </header>
 
-      <section aria-label="任务提醒" className="space-y-2 rounded-md border border-border p-3 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" variant="outline" aria-pressed={notifications.osEnabled ?? false}
-            disabled={notifications.busy || notifications.osEnabled === undefined} onClick={() => void notifications.changeOs()}>
-            {notifications.osEnabled ? <BellRing className="size-3.5" /> : <BellOff className="size-3.5" />}
-            本机系统通知{notifications.osEnabled ? "已开启" : "已关闭"}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={notifications.busy || notifications.osEnabled === undefined}
-            onClick={() => void notifications.changeOs(true)}>发送测试通知</Button>
-          <label className="inline-flex items-center gap-1.5">
-            <input type="checkbox" checked={notifications.sound} onChange={() => void notifications.toggleSound()} />
-            本页提示音
-          </label>
-        </div>
-        <p className="text-muted-foreground">Studio 后台运行期间，关闭标签页也能收到各项目的审批和完成提醒。</p>
-        {!notifications.osEnabled && (
-          <label className="inline-flex items-center gap-1.5">
-            <input type="checkbox" checked={notifications.enabled}
-              disabled={notifications.permission === "unsupported" || notifications.permission === "denied"}
-              onChange={() => void notifications.toggle()} />
-            浏览器后台通知{notifications.permission === "denied" && "（已被浏览器阻止）"}
-          </label>
-        )}
-        {notifications.feedback && <p role="status">{notifications.feedback}</p>}
-      </section>
-
       {!configured ? (
-        <Alert variant="info" className="flex flex-wrap items-center gap-3">
-          <span className="min-w-0 flex-1">本项目未启用「沙箱 + 本地 Agent Handoff」，没有需要审批的任务。</span>
-          <Button size="xs" variant="outline" onClick={onGoConfig}>去「模式配置」</Button>
-        </Alert>
+        <EmptyState
+          icon={Inbox}
+          title="尚未启用本地 Agent"
+          action={<Button variant="outline" onClick={onGoConfig}>前往模式配置</Button>}
+        >
+          要把编码或测试交给 Codex、Claude Code 或 Antigravity，请先安装相应工具，再到模式配置中选择「沙箱与本地 Agent」并指定路径。
+        </EmptyState>
       ) : !running ? (
         <Alert variant="info">服务未运行。启动服务后，本地 Agent 的任务和审批请求会显示在这里。</Alert>
       ) : (
@@ -427,7 +412,7 @@ export function ApprovalCenter({
               当前运行的 Studio 是更新前启动的：可以照常审批，但操作详情、本地取消和「自动允许修改工作区内的文件」需要重启 Studio 后才会出现。
             </Alert>
           ) : (
-          <label className="flex items-start gap-3 rounded-[10px] border border-border bg-card p-3.5 text-sm">
+          <label className="studio-panel flex items-start gap-3 p-5 text-sm">
             <input
               type="checkbox"
               className="mt-0.5 size-3.5 rounded"
@@ -459,7 +444,7 @@ export function ApprovalCenter({
                   >
                     <Badge variant="warning">旧版手动队列</Badge>
                     <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">{item.taskId}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{item.taskId}</span>
                     {cancel && (
                       <CancelTaskButton disabled={busy} onConfirm={() => cancel(item.taskId)} />
                     )}
@@ -477,7 +462,7 @@ export function ApprovalCenter({
                 <span className="font-mono text-xs text-muted-foreground">{pending.length}</span>
               </h3>
               {pending.map((task) => (
-                <ApprovalCard key={task.permission!.id} task={task} now={now} busy={busy} onDecide={decide} onCancel={cancel} />
+                <ApprovalCard key={task.permission!.id} task={task} clientLabel={clientLabel} now={now} busy={busy} onDecide={decide} onCancel={cancel} />
               ))}
             </section>
           )}
@@ -507,16 +492,47 @@ export function ApprovalCenter({
           )}
 
           {state && tasks.length === 0 && unmanagedQueued.length === 0 && (
-            <div className="flex flex-col items-center gap-2 rounded-[10px] border border-dashed border-border px-6 py-10 text-center">
-              <Inbox className="size-5 text-muted-foreground" aria-hidden="true" />
-              <p className="text-sm font-medium">暂无任务</p>
-              <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-                在 Gemini 里让它调用 agent_task_create，任务和审批请求会出现在这里。
-              </p>
-            </div>
+            <EmptyState icon={Inbox} title="暂无任务">
+              在「{clientLabel}」中调用 <code>agent_task_create</code> 后，任务和审批请求会显示在这里。
+            </EmptyState>
           )}
         </>
       )}
+      <details className="studio-disclosure studio-panel px-5 text-sm">
+        <summary className="flex items-center gap-2 py-4 text-sm font-medium">
+          <BellRing className="size-4" aria-hidden="true" />
+          任务提醒
+          <span className="ml-auto text-xs font-normal text-muted-foreground">
+            {notifications.osEnabled ? "系统通知已开启" : notifications.enabled ? "浏览器通知已开启" : "通知设置"}
+          </span>
+          <ChevronDown className="disclosure-chevron size-4 text-muted-foreground" aria-hidden="true" />
+        </summary>
+        <div className="space-y-3 border-t py-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="outline" aria-pressed={notifications.osEnabled ?? false}
+            disabled={notifications.busy || notifications.osEnabled === undefined} onClick={() => void notifications.changeOs()}>
+            {notifications.osEnabled ? <BellRing className="size-3.5" /> : <BellOff className="size-3.5" />}
+            本机系统通知{notifications.osEnabled ? "已开启" : "已关闭"}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={notifications.busy || notifications.osEnabled === undefined}
+            onClick={() => void notifications.changeOs(true)}>发送测试通知</Button>
+          <label className="inline-flex items-center gap-1.5">
+            <input type="checkbox" checked={notifications.sound} onChange={() => void notifications.toggleSound()} />
+            本页提示音
+          </label>
+        </div>
+        <p className="text-muted-foreground">Studio 后台运行期间，关闭标签页也能收到各项目的审批和完成提醒。</p>
+        {!notifications.osEnabled && (
+          <label className="inline-flex items-center gap-1.5">
+            <input type="checkbox" checked={notifications.enabled}
+              disabled={notifications.permission === "unsupported" || notifications.permission === "denied"}
+              onChange={() => void notifications.toggle()} />
+            浏览器后台通知{notifications.permission === "denied" && "（已被浏览器阻止）"}
+          </label>
+        )}
+        {notifications.feedback && <p role="status">{notifications.feedback}</p>}
+        </div>
+      </details>
     </div>
   );
 }

@@ -34,6 +34,7 @@ export function parseRelayDeployArgs(rawArgs) {
     noSecrets: false,
     rotateSecrets: false,
     disableConsole: false,
+    desktopOAuth: false,
     saveStudioEnv: false,
     showSecrets: false,
     secretsOut: undefined,
@@ -66,6 +67,8 @@ export function parseRelayDeployArgs(rawArgs) {
       options.rotateSecrets = true;
     } else if (arg === "--disable-console") {
       options.disableConsole = true;
+    } else if (arg === "--desktop-oauth") {
+      options.desktopOAuth = true;
     } else if (arg === "--save-studio-env") {
       options.saveStudioEnv = true;
     } else if (arg === "--show-secrets") {
@@ -212,6 +215,9 @@ export function buildWranglerDeployArgs(options) {
   }
   if (options.disableConsole) {
     args.push("--var", "RELAY_DISABLE_CONSOLE:true");
+  }
+  if (options.desktopOAuth) {
+    args.push("--var", "RELAY_OAUTH_ALLOW_LOOPBACK_REDIRECTS:true");
   }
   return args;
 }
@@ -411,6 +417,7 @@ Options:
   --name <worker-name>      指定自定义 Worker 名称（默认读取 relay/wrangler.toml）
   --public-origin <https>   通过 --var 固定 RELAY_PUBLIC_ORIGIN（如自定义域名）
   --disable-console         通过 --var 关闭公网浏览器控制台（不影响 Studio 配对与 OAuth 同意页）
+  --desktop-oauth           允许此 Worker 上的桌面 MCP 客户端用 127.0.0.1 或 [::1] 接收 OAuth 回调
   --proxy <http(s)://...>   为 Wrangler 指定代理（如 http://127.0.0.1:7890）
   --save-studio-env         将 RELAY_BASE_URL 与 RELAY_ADMIN_TOKEN 写入私有 ~/.repospace/studio.env
   --env-file <path>         指定自定义私有 studio.env 路径（默认 ~/.repospace/studio.env）
