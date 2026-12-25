@@ -13,7 +13,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
       default: "bg-primary text-primary-foreground shadow-xs hover:opacity-90",
       secondary: "border border-border bg-secondary text-secondary-foreground hover:bg-selected",
-      outline: "border border-border bg-card text-foreground shadow-xs hover:bg-hover",
+      outline: "border border-input bg-card text-foreground shadow-xs hover:bg-secondary disabled:border-border",
       ghost: "text-foreground hover:bg-hover",
       destructive: "bg-destructive text-destructive-foreground shadow-xs hover:opacity-90"
     };

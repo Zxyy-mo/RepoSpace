@@ -43,7 +43,7 @@ function ChoiceCard({
         "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
         family && "@min-[610px]:grid-cols-[minmax(0,1fr)_auto] @min-[610px]:p-4",
         selected
-          ? "border-foreground shadow-[inset_0_0_0_0.5px_var(--foreground)]"
+          ? "border-brand shadow-[inset_0_0_0_0.5px_var(--brand)]"
           : "border-input/70 hover:border-foreground/50 hover:bg-hover"
       )}
     >
@@ -71,7 +71,7 @@ function ChoiceCard({
         className={cn(
           "col-start-3 row-start-1 mt-0.5 grid size-[18px] place-items-center rounded-full border",
           family && "@min-[610px]:col-start-2 @min-[610px]:mt-1.5",
-          selected ? "border-primary bg-primary text-primary-foreground" : "border-input"
+          selected ? "border-brand bg-brand text-brand-foreground" : "border-input"
         )}
       >
         {selected && <Check className="size-3" strokeWidth={3} />}

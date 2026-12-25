@@ -88,7 +88,8 @@ function StackArt() {
             />
             {n === 2 ? (
               <>
-                <path d="m-16-7-12 7 12 7m32-14 12 7-12 7M8-12-8 12" stroke="var(--background)" strokeWidth="4" />
+                <path d="m-16-7-12 7 12 7m32-14 12 7-12 7" stroke="var(--background)" strokeWidth="4" />
+                <path d="M8-12-8 12" stroke="var(--background)" strokeWidth="4.2" className="stack-bridge" />
                 <path d="m26 29 8-4" stroke="var(--background)" strokeWidth="2.6" className="stack-led" />
               </>
             ) : (

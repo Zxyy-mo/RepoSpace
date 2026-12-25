@@ -29,6 +29,7 @@ export function CopyButton({
   disabled = false,
   label = "复制",
   ariaLabel,
+  compact = false,
   className,
   size = "sm"
 }: {
@@ -36,6 +37,7 @@ export function CopyButton({
   disabled?: boolean;
   label?: string;
   ariaLabel?: string;
+  compact?: boolean;
   className?: string;
   size?: "xs" | "sm" | "default" | "icon";
 }) {
@@ -117,6 +119,7 @@ export function CopyButton({
         type="button"
         variant="outline"
         size={size}
+        className={compact ? "max-sm:h-10 max-sm:min-w-10 max-sm:px-2 max-[380px]:w-10" : undefined}
         disabled={!canCopy}
         title={!canCopy ? "请先启动服务并显示明文" : undefined}
         onClick={() => void handleCopy()}
@@ -131,7 +134,11 @@ export function CopyButton({
         ) : (
           <Copy aria-hidden="true" className={iconClass} />
         )}
-        {size !== "icon" && <span>{state === "copied" ? "已复制" : state === "failed" ? "失败" : label}</span>}
+        {size !== "icon" && (
+          <span className={compact ? "max-[380px]:sr-only" : undefined}>
+            {state === "copied" ? "已复制" : state === "failed" ? "失败" : label}
+          </span>
+        )}
       </Button>
       <span
         role="status"

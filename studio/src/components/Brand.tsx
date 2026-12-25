@@ -57,9 +57,11 @@ export function WorkspaceIllustration() {
             )}
           </g>
         ))}
-        <g fill="var(--foreground)">
-          <circle cx="155" cy="106" r="3" />
-          <circle cx="385" cy="106" r="3" />
+        <g>
+          <circle cx="155" cy="106" r="6.5" fill="var(--brand-soft)" />
+          <circle cx="385" cy="106" r="6.5" fill="var(--brand-soft)" />
+          <circle cx="155" cy="106" r="3" fill="var(--brand)" />
+          <circle cx="385" cy="106" r="3" fill="var(--brand)" />
         </g>
         <g transform="translate(270 124)" className="diagram-shadow" stroke="var(--input)">
           {[0, -26, -52].map((y) => (
@@ -72,11 +74,17 @@ export function WorkspaceIllustration() {
             </g>
           ))}
           <path
-            d="m-19-60-14 8 14 8m38-16 14 8-14 8M9-66-9-38"
+            d="m-19-60-14 8 14 8m38-16 14 8-14 8"
             stroke="var(--background)"
             strokeWidth="4.5"
             strokeLinecap="round"
             strokeLinejoin="round"
+          />
+          <path
+            d="M9-66-9-38"
+            stroke="var(--brand-inverted)"
+            strokeWidth="4.8"
+            strokeLinecap="round"
           />
         </g>
       </svg>
@@ -104,14 +112,17 @@ function Deck({ y }: { y: number }) {
 export function EmptyState({
   icon: Icon,
   title,
+  headingLevel = "h2",
   children,
   action
 }: {
   icon: LucideIcon;
   title: string;
+  headingLevel?: "h2" | "h3";
   children: ReactNode;
   action?: ReactNode;
 }) {
+  const Heading = headingLevel;
   return (
     <section className="studio-panel overflow-hidden px-5 py-10 text-center sm:py-14">
       <div aria-hidden="true" className="studio-grid relative mx-auto mb-4 w-full max-w-sm">
@@ -120,9 +131,10 @@ export function EmptyState({
           <Deck y={53} />
           <rect x="26" y="5" width="48" height="48" rx="14" fill="var(--foreground)" />
           <Icon x="38" y="17" color="var(--background)" strokeWidth={1.65} />
+          <circle cx="64.5" cy="14.5" r="3" fill="var(--brand-inverted)" />
         </svg>
       </div>
-      <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+      <Heading className="text-xl font-semibold tracking-tight">{title}</Heading>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-balance text-muted-foreground">{children}</p>
       {action && <div className="mt-6">{action}</div>}
     </section>

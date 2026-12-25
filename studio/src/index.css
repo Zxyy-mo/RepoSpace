@@ -36,6 +36,11 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-inverted: var(--brand-inverted);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border);
   --color-surface-elevated: var(--surface-elevated);
   --color-hover: var(--hover);
   --color-selected: var(--selected);
@@ -92,8 +97,16 @@
   --border-dark: rgb(255 255 255 / 0.115);
   --input-light: rgb(0 0 0 / 0.18);
   --input-dark: rgb(255 255 255 / 0.22);
-  --ring-light: #3b82f6;
-  --ring-dark: #60a5fa;
+  --brand-light: #0d9488;
+  --brand-dark: #2dd4bf;
+  --brand-fg-light: #ffffff;
+  --brand-fg-dark: #071b19;
+  --brand-soft-light: rgb(13 148 136 / 0.1);
+  --brand-soft-dark: rgb(45 212 191 / 0.14);
+  --brand-border-light: rgb(13 148 136 / 0.34);
+  --brand-border-dark: rgb(45 212 191 / 0.38);
+  --ring-light: var(--brand-light);
+  --ring-dark: var(--brand-dark);
   --destructive-light: #dc2626;
   --destructive-dark: #ef4444;
   --surface-elevated-light: #ffffff;
@@ -142,6 +155,11 @@
   --destructive-foreground: #ffffff;
   --border: var(--border-light);
   --input: var(--input-light);
+  --brand: var(--brand-light);
+  --brand-foreground: var(--brand-fg-light);
+  --brand-inverted: var(--brand-dark);
+  --brand-soft: var(--brand-soft-light);
+  --brand-border: var(--brand-border-light);
   --ring: var(--ring-light);
   --surface-elevated: var(--surface-elevated-light);
   --hover: var(--hover-light);
@@ -210,6 +228,11 @@
     --destructive: var(--destructive-dark);
     --border: var(--border-dark);
     --input: var(--input-dark);
+    --brand: var(--brand-dark);
+    --brand-foreground: var(--brand-fg-dark);
+    --brand-inverted: var(--brand-light);
+    --brand-soft: var(--brand-soft-dark);
+    --brand-border: var(--brand-border-dark);
     --ring: var(--ring-dark);
     --surface-elevated: var(--surface-elevated-dark);
     --hover: var(--hover-dark);
@@ -272,6 +295,11 @@
     --destructive: var(--destructive-dark);
     --border: var(--border-dark);
     --input: var(--input-dark);
+    --brand: var(--brand-dark);
+    --brand-foreground: var(--brand-fg-dark);
+    --brand-inverted: var(--brand-light);
+    --brand-soft: var(--brand-soft-dark);
+    --brand-border: var(--brand-border-dark);
     --ring: var(--ring-dark);
     --surface-elevated: var(--surface-elevated-dark);
     --hover: var(--hover-dark);
@@ -324,6 +352,11 @@
     --destructive: var(--destructive-light);
     --border: var(--border-light);
     --input: var(--input-light);
+    --brand: var(--brand-light);
+    --brand-foreground: var(--brand-fg-light);
+    --brand-inverted: var(--brand-dark);
+    --brand-soft: var(--brand-soft-light);
+    --brand-border: var(--brand-border-light);
     --ring: var(--ring-light);
     --surface-elevated: var(--surface-elevated-light);
     --hover: var(--hover-light);
@@ -378,6 +411,11 @@
     --destructive: light-dark(var(--destructive-light), var(--destructive-dark));
     --border: light-dark(var(--border-light), var(--border-dark));
     --input: light-dark(var(--input-light), var(--input-dark));
+    --brand: light-dark(var(--brand-light), var(--brand-dark));
+    --brand-foreground: light-dark(var(--brand-fg-light), var(--brand-fg-dark));
+    --brand-inverted: light-dark(var(--brand-dark), var(--brand-light));
+    --brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
+    --brand-border: light-dark(var(--brand-border-light), var(--brand-border-dark));
     --ring: light-dark(var(--ring-light), var(--ring-dark));
     --surface-elevated: light-dark(var(--surface-elevated-light), var(--surface-elevated-dark));
     --hover: light-dark(var(--hover-light), var(--hover-dark));
@@ -424,7 +462,7 @@
   }
 
   html {
-    accent-color: var(--foreground);
+    accent-color: var(--brand);
     overscroll-behavior: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -587,7 +625,7 @@
     inset-block-end: 0;
     height: 2px;
     border-radius: 9999px;
-    background-color: var(--foreground);
+    background-color: var(--brand);
   }
 
   /* Native <details> disclosure chevron */

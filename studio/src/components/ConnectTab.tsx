@@ -500,13 +500,19 @@ export function ConnectTab({
           onStop={onStop}
           onConfigure={onGoConfig}
         />
-        <div className="grid grid-cols-3 gap-1 px-2 pb-3 sm:gap-3 sm:px-4">
+        <div className={cn("grid grid-cols-3 gap-1 px-2 pb-2 sm:gap-3 sm:px-4 sm:pb-3", !isRunning && "max-sm:hidden")}>
           <StageIndicator interactive={isRunning} index={1} label="服务地址" state={stage1State} detail={stage1Detail} />
           <StageIndicator interactive={isRunning} index={2} label={stage2Label} state={stage2State} detail={stage2Detail} />
           <StageIndicator interactive={isRunning} index={3} label="首次调用" state={stage3State} detail={stage3Detail} />
         </div>
-        <div className="border-t bg-sidebar/45 px-4 py-3 sm:px-6">
-          <div className="flex items-center justify-between gap-3 text-xs">
+        {relayUnattached && (
+          <p className="px-4 pb-3 text-center text-xs text-status-warning sm:hidden">本地已启动，Relay 未附着</p>
+        )}
+        {stage2State === "pending-verified" && (
+          <p className="px-4 pb-3 text-center text-xs text-muted-foreground sm:hidden">{stage2Detail}</p>
+        )}
+        <div className="border-t bg-sidebar/45 px-4 sm:px-6 sm:py-3">
+          <div className="hidden items-center justify-between gap-3 text-xs sm:flex">
             <div className="flex min-w-0 items-center gap-2">
               <FolderLock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="sr-only">已授权目录</span>
@@ -517,18 +523,32 @@ export function ConnectTab({
               调整模式
             </Button>
           </div>
-          <details className="studio-disclosure mt-1 text-xs text-muted-foreground">
-            <summary className="flex items-start gap-2 hover:text-foreground">
-              <ChevronDown className="disclosure-chevron mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span><strong className="font-medium text-foreground">{safetyShortLabel(activeSafetyMode)}</strong> · {extraReq.label}</span>
+          <details className="studio-disclosure text-xs text-muted-foreground max-sm:open:pb-3 sm:mt-1">
+            <summary className="flex min-h-12 items-center gap-2 hover:text-foreground sm:min-h-0 sm:items-start">
+              <FolderLock className="size-4 shrink-0 sm:hidden" aria-hidden="true" />
+              <span>
+                <strong className="font-medium text-foreground">{safetyShortLabel(activeSafetyMode)}</strong>
+                <span className="hidden sm:inline"> · {extraReq.label}</span>
+                <span className="sm:hidden"> · {isLoopbackOnly ? (isSuperAssistantMode ? "本机扩展" : "仅本机") : "公网接入"}</span>
+              </span>
+              <span className="ml-auto shrink-0 sm:hidden">授权详情</span>
+              <ChevronDown className="disclosure-chevron size-4 shrink-0 sm:order-first sm:mt-0.5" aria-hidden="true" />
             </summary>
+            <div className="pl-6 sm:hidden">
+              已授权目录
+              <code className="mt-1 block select-text text-foreground">{project.projectRoot}</code>
+            </div>
             <p className="mt-2 pl-6 leading-relaxed">{extraReq.detail}</p>
             {activeSafetyMode !== "workspace-direct-edit" && activeSafetyMode !== "sandbox-plus-handoff" && (
               <p className="mt-1 pl-6 leading-relaxed">{safetyScopeSummary(activeSafetyMode)}</p>
             )}
+            <Button variant="outline" size="sm" onClick={onGoConfig} className="ml-6 mt-3 sm:hidden">
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+              调整模式
+            </Button>
           </details>
           {(activeSafetyMode === "workspace-direct-edit" || activeSafetyMode === "sandbox-plus-handoff") && (
-            <p className="mt-2 pl-6 text-xs font-medium leading-relaxed text-status-warning">{safetyScopeSummary(activeSafetyMode)}</p>
+            <p className="pl-6 text-xs font-medium leading-relaxed text-status-warning max-sm:pb-3 sm:mt-2">{safetyScopeSummary(activeSafetyMode)}</p>
           )}
         </div>
       </section>
@@ -626,31 +646,7 @@ export function ConnectTab({
             title="复制项目 MCP 地址"
             description="所有客户端共用一个地址，分别授权。请勿在地址中添加密钥。"
           >
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 shadow-xs sm:gap-4 sm:pl-4">
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <StatusDot
-                  tone={relayUnattached || !safeEndpointUrl ? "warning" : "success"}
-                  className={!relayUnattached && safeEndpointUrl ? "ring-[3px] ring-status-success/20" : undefined}
-                />
-                <span className="text-foreground">
-                  {!safeEndpointUrl ? "需公网 HTTPS" : relayUnattached ? "Relay 未附着" : "HTTPS URL 就绪"}
-                </span>
-              </span>
-              <span className="hidden h-4 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
-              <code
-                className="min-w-0 flex-1 font-mono text-xs sm:text-sm text-foreground max-sm:order-last max-sm:basis-full"
-                title={safeEndpointUrl ?? "请在「模式配置」填写公网 HTTPS Worker 地址"}
-              >
-                {safeEndpointUrl ?? "请在「模式配置」填写公网 HTTPS Worker 地址"}
-              </code>
-              <CopyButton
-                value={safeEndpointUrl ?? ""}
-                disabled={!safeEndpointUrl}
-                label="复制 URL"
-                size="xs"
-                className="ml-auto shrink-0"
-              />
-            </div>
+            <EndpointRow url={safeEndpointUrl} relayUnattached={relayUnattached} publicMode />
 
             {relayUnattached && (
               <Alert variant="warning">
@@ -837,30 +833,17 @@ export function ConnectTab({
             done={!relayUnattached}
             title="项目 MCP 地址"
             description={
-              startedTime
-                ? `启动于 ${startedTime}，重启或轮换密钥后请更新凭证。`
-                : `网络方式：${tunnelShortLabel(activeTunnel)}${isOAuthRelayMode ? " · OAuth 2.1 + PKCE" : ""}`
+              startedTime ? (
+                <span className={isLocalClient && snippets?.localClients ? "max-sm:sr-only" : undefined}>
+                  <span className="max-sm:sr-only">启动于 {startedTime}，</span>
+                  重启或轮换密钥后请更新凭证。
+                </span>
+              ) : (
+                `网络方式：${tunnelShortLabel(activeTunnel)}${isOAuthRelayMode ? " · OAuth 2.1 + PKCE" : ""}`
+              )
             }
           >
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 shadow-xs sm:gap-4 sm:pl-4">
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                <StatusDot
-                  tone={relayUnattached ? "warning" : "success"}
-                  className={!relayUnattached ? "ring-[3px] ring-status-success/20" : undefined}
-                />
-                <span className="text-foreground">{relayUnattached ? "Relay 未附着" : "端点就绪"}</span>
-              </span>
-              <span className="hidden h-4 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
-              <code className="min-w-0 flex-1 font-mono text-xs sm:text-sm text-foreground max-sm:order-last max-sm:basis-full" title={endpointUrl}>
-                {endpointUrl}
-              </code>
-              <CopyButton
-                value={endpointUrl}
-                label="复制"
-                size="xs"
-                className="ml-auto shrink-0"
-              />
-            </div>
+            <EndpointRow url={endpointUrl} relayUnattached={relayUnattached} />
 
             {relayUnattached && (
               <Alert variant="warning">
@@ -905,7 +888,7 @@ export function ConnectTab({
                 : isOAuthRelayMode
                   ? "在远端客户端完成 OAuth 2.1 绑定"
                   : isLocalClient
-                    ? "配置本地 MCP 客户端"
+                    ? "配置本地客户端"
                     : "在远端 MCP 客户端填入连接凭证"
             }
             description={
@@ -913,10 +896,12 @@ export function ConnectTab({
                 ? "先写入 0600 配置文件并启动 3006 本地代理，再于第三方 Chrome 扩展（MCP-SuperAssistant, MIT）连接。"
                 : isOAuthRelayMode
                   ? "当前使用按 Connector 隔离的 Cloudflare Worker OAuth 2.1（支持自动 DCR 或手动 Client ID/Secret），无需静态 Bearer Token。"
-                  : (isLocalClient
-                      ? "选择工具，设置环境变量并合并配置。"
-                      : "把上方地址和 Bearer Token 填入支持 Streamable HTTP 的客户端。") +
-                    (revealSecrets ? "" : "复制前请点击「显示明文」。")
+                  : isLocalClient
+                    ? revealSecrets
+                      ? "先设置环境变量，再合并客户端配置。"
+                      : "选择客户端，点「显示明文」再复制。"
+                    : "把上方地址和 Bearer Token 填入支持 Streamable HTTP 的客户端。" +
+                      (revealSecrets ? "" : "复制前请点击「显示明文」。")
             }
             action={
               !isOAuthRelayMode && !isSuperAssistantMode ? (
@@ -1134,6 +1119,7 @@ export function ConnectTab({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <SegmentedControl
                         ariaLabel="选择本地 MCP 客户端"
+                        className="max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:justify-center max-sm:[&>button]:px-1.5 max-[360px]:[&>button]:text-xs"
                         value={localClient}
                         onChange={setLocalClient}
                         options={LOCAL_CLIENT_OPTIONS}
@@ -1391,6 +1377,42 @@ export function ConnectTab({
   );
 }
 
+function EndpointRow({
+  url,
+  relayUnattached,
+  publicMode = false
+}: {
+  url: string | null;
+  relayUnattached: boolean;
+  publicMode?: boolean;
+}) {
+  const warning = !url || relayUnattached;
+  const placeholder = "请在「模式配置」填写公网 HTTPS Worker 地址";
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2 shadow-xs sm:gap-4 sm:p-3 sm:pl-4">
+      <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs", !warning && "max-sm:sr-only")}>
+        <StatusDot tone={warning ? "warning" : "success"} className={!warning ? "ring-[3px] ring-status-success/20" : undefined} />
+        {!url ? "需公网 HTTPS" : relayUnattached ? "Relay 未附着" : publicMode ? "HTTPS URL 就绪" : "端点就绪"}
+      </span>
+      <span className="hidden h-4 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
+      <code
+        className={cn("min-w-0 flex-1 font-mono text-xs text-foreground max-sm:pl-1 sm:text-sm", warning && "max-sm:order-last max-sm:basis-full")}
+        title={url ?? placeholder}
+      >
+        {url ?? placeholder}
+      </code>
+      <CopyButton
+        value={url ?? ""}
+        disabled={!url}
+        label={publicMode ? "复制 URL" : "复制"}
+        size="xs"
+        compact
+        className="ml-auto shrink-0"
+      />
+    </div>
+  );
+}
+
 function StageIndicator({
   index,
   label,
@@ -1415,16 +1437,16 @@ function StageIndicator({
 
   const content = (
     <>
-      <span className="flex items-center justify-center gap-1.5 text-sm font-semibold max-[359px]:gap-1 max-[359px]:text-xs">
+      <span className="flex items-center justify-center gap-1 text-xs font-medium min-[380px]:gap-1.5 sm:text-sm sm:font-semibold">
         <StatusDot tone={state === "done" ? "success" : state === "warning" ? "warning" : "neutral"}
           className={state === "pending-verified" ? "bg-foreground" : undefined} />
         {label}
-        {interactive && <ChevronDown aria-hidden="true" className="hidden size-3 text-muted-foreground sm:block" />}
+        {interactive && <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />}
       </span>
-      <span className="mt-1 block text-xs leading-5 text-balance text-muted-foreground tabular-nums">{detail}</span>
+      <span className="mt-1 block text-xs leading-5 text-balance text-muted-foreground tabular-nums max-sm:sr-only">{detail}</span>
     </>
   );
-  const layout = "min-w-0 py-2 text-center min-[360px]:px-1";
+  const layout = "min-w-0 py-2 text-center max-sm:min-h-11 max-sm:justify-center sm:px-1";
   return interactive ? (
     <button type="button" aria-controls={`connection-step-${index}`} onClick={goToStep}
       className={cn(layout, "flex cursor-pointer flex-col items-center rounded-xl transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring")}>
@@ -1447,7 +1469,7 @@ function Step({
   num: number;
   done: boolean;
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {

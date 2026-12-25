@@ -178,12 +178,12 @@ export function ProjectSidebar({
                     aria-current={active ? "page" : undefined}
                     title={project.projectRoot}
                     className={cn(
-                      "flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl px-3 py-3 text-left transition-colors",
+                      "relative flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl px-3 py-3 text-left transition-colors",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isCliVisual
                         ? "cli-sidebar-item"
                         : active
-                          ? "border border-border bg-card shadow-xs"
+                          ? "border border-border bg-card shadow-xs before:absolute before:inset-y-3 before:left-0 before:w-[3px] before:rounded-r-full before:bg-brand"
                           : "border border-transparent hover:bg-hover"
                     )}
                   >

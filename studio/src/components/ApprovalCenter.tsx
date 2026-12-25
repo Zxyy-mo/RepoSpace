@@ -398,6 +398,7 @@ export function ApprovalCenter({
       {!configured ? (
         <EmptyState
           icon={Inbox}
+          headingLevel="h3"
           title="尚未启用本地 Agent"
           action={<Button variant="outline" onClick={onGoConfig}>前往模式配置</Button>}
         >
@@ -492,7 +493,7 @@ export function ApprovalCenter({
           )}
 
           {state && tasks.length === 0 && unmanagedQueued.length === 0 && (
-            <EmptyState icon={Inbox} title="暂无任务">
+            <EmptyState icon={Inbox} headingLevel="h3" title="暂无任务">
               在「{clientLabel}」中调用 <code>agent_task_create</code> 后，任务和审批请求会显示在这里。
             </EmptyState>
           )}
