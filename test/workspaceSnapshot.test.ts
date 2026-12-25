@@ -116,7 +116,10 @@ describe("workspace snapshot", () => {
     await expect(resolveWorkspaceSnapshotPath(daemonView)).resolves.toBe(snapshot.workspacePath);
 
     // Unknown snapshots and paths outside the managed base stay untouched.
-    await expect(resolveWorkspaceSnapshotPath(daemonView.replace(/snapshot-./, "snapshot-z"))).resolves.toBeUndefined();
+    // mkdtemp can itself return a name starting with "z". Always select a different suffix.
+    const unknown = daemonView.replace(/snapshot-(.)/, (_, first) => first === "z" ? "snapshot-y" : "snapshot-z");
+    expect(unknown).not.toBe(daemonView);
+    await expect(resolveWorkspaceSnapshotPath(unknown)).resolves.toBeUndefined();
     await expect(resolveWorkspaceSnapshotPath(path.join(root, "workspace"))).resolves.toBeUndefined();
   });
 

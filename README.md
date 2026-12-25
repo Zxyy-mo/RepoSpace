@@ -11,6 +11,16 @@
 
 ![A web AI asks where the app starts. RepoSpace checks access locally, returns allowed code and blocks .env.](docs/assets/repospace-en.svg)
 
+## Connect multiple projects through one MCP address
+
+Run `npm run up` from this branch to open the shared workspace. The same dashboard handles one folder or many. The screenshots below show the older npm 0.5.1 release.
+
+1. Add local folders under Projects. New entries stay private until enabled. Select access channels and permissions individually or apply a preset in bulk.
+2. Start the workspace and connect each client once. The local server and extension proxy have separate credentials. Public clients share one Worker URL and authorize individually with OAuth.
+3. Call `list_projects` first. Pass the returned ID as `project` on every project tool call. Tasks, approvals, audit logs and direct edit history stay scoped to their project.
+
+Adding access rotates affected local credentials or requires a new OAuth authorization. Keep the Studio process running. Existing standalone bridges remain available under Advanced. See the [workspace guide in Chinese](docs/workspace.zh-CN.md).
+
 ## Verify in 3 steps (loopback-only, no Docker required)
 
 <table>
@@ -77,11 +87,11 @@ Read docs/AGENT_SETUP.md and follow its safety rules to verify Node.js and RepoS
 
 | Mode | Clients | How to connect |
 | --- | --- | --- |
-| **Local** · default | Codex, Claude Code, Cursor | Use the loopback endpoint and set `REPOSPACE_MCP_TOKEN_<port>` in the client environment. Update it after a restart or rotation. |
-| **Public** · remote MCP | Gemini, ChatGPT, Claude, Devin, Windsurf (via a local proxy) and other compatible clients | Confirm your Worker origin and pair the project. Copy [one HTTPS project URL](docs/13-worker-relay.md#public-mcp) into each client. Approve or revoke each OAuth grant separately. |
+| **Local** · default | Codex, Claude Code, Cursor | Set `REPOSPACE_WORKSPACE_TOKEN` for a shared workspace or `REPOSPACE_MCP_TOKEN_<port>` for a standalone bridge. Update it after rotation. |
+| **Public** · remote MCP | Gemini, ChatGPT, Claude, Devin, Windsurf (via a local proxy) and other compatible clients | Confirm your Worker origin and pair the workspace. Copy [one HTTPS workspace URL](docs/13-worker-relay.md#public-mcp) into each client. Approve or revoke each OAuth grant separately. |
 | **Extension** · local proxy | Gemini Web / AI Studio via a browser extension | Review the third-party extension permissions, write the configuration and start the local proxy. See the [illustrated guide in Chinese](docs/getting-started.zh-CN.md). |
 
-Public starts read-only. The URL alone grants no access. Clients share the project's permission policy, so review active grants before changing it. Studio creation and editing focus exclusively on these three modes (**Local**, **Public**, and **Extension**); historical Studio projects keep their saved configuration (read-only, as-is start/stop) and can be explicitly converted to any of the three Studio modes.
+Public starts read-only. The URL alone grants no access. Clients share the project's permission policy, so review active grants before changing it. A workspace can enable all three channels at once. Use Advanced on a project for a standalone port, separate credentials or existing settings.
 
 After verifying two reads + `.env` denial on the isolated sample, try this prompt on your own repository:
 
@@ -128,7 +138,7 @@ The button says refresh every **2 seconds** while a local uncommitted edit chang
 | **Strict Read-Only** (default) | Explore code, trace bugs and explain behavior | Bounded reads, search and status only; forces secret-path denial; disables commands, agent handoff, host MCP gateway and Studio audit logs (inspect calls in the client tool card). |
 | **Read-Only + Docker Sandbox** | Inspect redacted audit logs or run tests on a copy | Redacted audit logging is on by default. Commands run on a [filtered, offline-by-default copy](docs/03-architecture.md#sandbox-layer) and cannot write back to the project. Only commands require Docker. |
 | **Sandbox + Local Agent Handoff** | Delegate implementation to a local agent | **The local agent can modify files.** Approval prompts depend on [Studio settings](docs/17-studio-agent-worker.md) and the agent's own rules. |
-| **Direct Workspace Edit** | Let an authorized client edit files directly | **Writes directly to your project without per-edit confirmation.** Supports version checks and undo. Windows uses a local NTFS folder without Python. macOS and Linux require Python 3. Disables agent handoff and the host MCP gateway. |
+| **Direct Workspace Edit** | Let an authorized client edit files directly | **Writes directly to your project without per-edit confirmation.** Supports version checks and undo. Windows uses a local NTFS folder without Python. macOS and Linux require Python 3. Shared workspaces can also grant access to specific agents. Standalone direct edit mode disables agent handoff and the host MCP gateway. |
 
 <details>
 <summary>Local agents, Skills, host MCP gateway and multi-project export</summary>

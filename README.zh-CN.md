@@ -11,6 +11,16 @@
 
 ![网页 AI 询问项目入口。RepoSpace 在本机检查权限，返回允许读取的代码，拦截 .env。](docs/assets/repospace-zh.svg)
 
+## 一个 MCP 地址连接多个项目
+
+本分支运行 `npm run up` 进入共享工作区。单项目和多项目使用同一套页面。已发布的 npm 0.5.1 仍使用下方截图中的旧版入口。
+
+1. 在「项目管理」添加本地文件夹。新项目默认关闭。可以全部开启，也可以逐个设置只读、沙箱、直改、Agent 委派及可用渠道。
+2. 在「快速接入」启用本地、公网或扩展渠道。启动后，同一渠道只需连接一次。用 Gemini 自定义应用时，添加一个工作区 URL 即可。
+3. 让客户端先调用 `list_projects`。之后每次项目操作都传 `project`，优先使用返回的项目 ID。任务审批和直改撤销按项目处理。
+
+[工作区使用指南](docs/workspace.zh-CN.md)介绍如何配置本地 Agent、处理权限变更和保留旧连接。
+
 ## 三步完成首次验证（默认零公网、无需 Docker）
 
 <table>
@@ -77,11 +87,11 @@ npx repospace@0.5.1
 
 | 接入方式 | 适合谁 | 操作 |
 | --- | --- | --- |
-| **Local** · 默认仅本机 | Codex、Claude Code、Cursor | 选择本地客户端，按提示设置 `REPOSPACE_MCP_TOKEN_<端口>`。重启或轮换密钥后更新令牌。 |
-| **Public** · 公网 MCP | Gemini、ChatGPT、Claude、Devin、Windsurf（经本机代理）等 | 确认自己的 Worker 地址，首次配对后复制同一个 HTTPS 项目 URL。每个客户端单独完成 OAuth 授权，可分别撤销。详见[免扩展接入](docs/getting-started.zh-CN.md#免扩展接入)。 |
+| **Local** · 默认仅本机 | Codex、Claude Code、Cursor | 共享工作区使用 `REPOSPACE_WORKSPACE_TOKEN`，独立连接使用 `REPOSPACE_MCP_TOKEN_<端口>`。令牌轮换后更新客户端。 |
+| **Public** · 公网 MCP | Gemini、ChatGPT、Claude、Devin、Windsurf（经本机代理）等 | 确认自己的 Worker 地址，首次配对后复制同一个 HTTPS 工作区 URL。每个客户端单独完成 OAuth 授权，可分别撤销。详见[免扩展接入](docs/getting-started.zh-CN.md#免扩展接入)。 |
 | **Extension** · 浏览器扩展 | 通过本机代理访问项目的 Gemini 网页版 / AI Studio | 保留仅本机，核对第三方扩展权限，写入配置后启动本机代理。详见[图文教程](docs/getting-started.zh-CN.md)。 |
 
-Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户端，直接在想用的客户端下达任务。它们共享项目权限，更改权限前请核对已授权客户端。Studio 新建与编辑仅保留这三种模式（**Local**、**Public**、**Extension**）；历史高级 Studio 项目会以只读方式保留原配置并支持原样启停，也可显式切换为上述三种模式。
+Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户端，直接在想用的客户端下达任务。它们共享项目权限，更改权限前请核对已授权客户端。工作区可同时启用三种渠道。需要单独的端口、凭据或旧配置时，从项目的「高级」进入独立连接。
 
 连接完成后，除了先用隔离样例验证“修改保存 → 两次读取 + 拦截 `.env`”，接入自己项目时也可以试试这个问题：
 
@@ -128,7 +138,7 @@ Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户�
 | **极致只读**（默认） | 查代码、定位问题、解释实现 | 仅开放受限读取、搜索与状态查询；强制拦截敏感路径；关闭命令执行、Agent 交接、本机 MCP 网关与 Studio 审计日志（可在客户端工具卡片核查调用）。 |
 | **安全只读 + Docker 沙箱** | 查看脱敏审计记录，或在副本里跑测试 | 默认开启脱敏审计；命令仅在[过滤后的默认断网临时副本](docs/03-architecture.md#sandbox-layer)中运行，不能写回原项目。仅执行命令时需要 Docker。 |
 | **只读沙箱 + 本地 Agent Handoff** | 把实现任务交给本机 Agent | **本地 Agent 可以修改文件。** 是否弹出审批取决于 [Studio 设置](docs/17-studio-agent-worker.md)与 Agent 自身权限规则。 |
-| **工作区直改** | 让已授权客户端直接编辑项目 | **改动直接写入本机，无需逐次确认。** 支持版本校验与撤销。Windows 使用本机 NTFS 目录，无需 Python。macOS 和 Linux 需安装 Python 3。启用后会关闭 Agent 交接与宿主机 MCP 网关。 |
+| **工作区直改** | 让已授权客户端直接编辑项目 | **改动直接写入本机，无需逐次确认。** 支持版本校验与撤销。Windows 使用本机 NTFS 目录，无需 Python。macOS 和 Linux 需安装 Python 3。共享工作区可以另行授权本地 Agent。独立连接的直改模式会关闭 Agent 交接与宿主机 MCP 网关。 |
 
 <details>
 <summary>本地 Agent、Skills、本机 MCP 网关与多项目联合导出</summary>

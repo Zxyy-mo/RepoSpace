@@ -183,9 +183,17 @@ export function createRegisteredMcpServer(config: RuntimeConfig, edits?: Workspa
   return server;
 }
 
-export async function startHttpMcpServer(input: RuntimeConfig): Promise<RunningHttpMcpServer> {
+export type WorkspaceChannel = "local" | "extension" | "public";
+export type WorkspaceHttpOptions = {
+  tokens: Partial<Record<WorkspaceChannel, string>>;
+  createServer(channel: WorkspaceChannel): McpServer;
+};
+
+export async function startHttpMcpServer(input: RuntimeConfig, workspace?: WorkspaceHttpOptions): Promise<RunningHttpMcpServer> {
   const config = enforceSafetyMode(input);
-  const trustedToken = process.env[config.server.authTokenEnv];
+  const trustedToken = workspace
+    ? workspace.tokens.public ?? workspace.tokens.local ?? workspace.tokens.extension
+    : process.env[config.server.authTokenEnv];
   if (!trustedToken) {
     throw new Error(`Missing bearer token environment variable: ${config.server.authTokenEnv}`);
   }
@@ -220,12 +228,35 @@ export async function startHttpMcpServer(input: RuntimeConfig): Promise<RunningH
         res.end();
         return;
       }
-      const authOutcome = await authenticateHttpRequest(req, config, trustedToken, relayJwtVerifier);
+      // Scope the transport to the authenticated channel, including subsequent requests
+      // on a stateful session. A local token can never act as a Worker credential.
+      let channel: WorkspaceChannel = "public";
+      let authOutcome: HttpAuthResult;
+      if (workspace && !req.headers[LOCAL_RELAY_AUTH_HEADER]) {
+        const source = (["local", "extension"] as const).find(key => {
+          const token = workspace.tokens[key];
+          return token && validateBearerToken(req, token);
+        });
+        if (!source) {
+          sendJson(res, 401, { error: "Unauthorized" });
+          return;
+        }
+        channel = source;
+        authOutcome = { ok: true, grantId: source };
+      } else {
+        if (workspace && (!workspace.tokens.public || !relayJwtVerifier)) {
+          sendJson(res, 401, { error: "Unauthorized" });
+          return;
+        }
+        authOutcome = await authenticateHttpRequest(req, config, trustedToken, relayJwtVerifier, Boolean(workspace));
+        if (workspace && authOutcome.ok) authOutcome.grantId = "public/" + authOutcome.grantId;
+      }
       if (!authOutcome.ok) {
         sendAuthError(res, authOutcome);
         return;
       }
       await pruneExpiredSessions(sessions, config.server.sessionTtlMs);
+      const createServer = () => workspace ? workspace.createServer(channel) : createRegisteredMcpServer(config, edits);
 
       const parsedBody = req.method === "POST" ? await readJsonRequestBody(req, MAX_HTTP_BODY_BYTES) : undefined;
       const sessionId = req.headers["mcp-session-id"];
@@ -239,7 +270,7 @@ export async function startHttpMcpServer(input: RuntimeConfig): Promise<RunningH
           return;
         }
         await commandPublicationCheck.run(authOutcome.confirmPublication, () =>
-          handleStatelessMcpRequest(config, req, res, parsedBody, edits));
+          handleStatelessMcpRequest(createServer, req, res, parsedBody));
         return;
       }
 
@@ -279,10 +310,10 @@ export async function startHttpMcpServer(input: RuntimeConfig): Promise<RunningH
           const closedSessionId = transport?.sessionId;
           if (closedSessionId) sessions.delete(closedSessionId);
         };
-        await createRegisteredMcpServer(config, edits).connect(transport);
+        await createServer().connect(transport);
       } else if (sessionMode === "auto" && req.method === "POST") {
         await commandPublicationCheck.run(authOutcome.confirmPublication, () =>
-          handleStatelessMcpRequest(config, req, res, parsedBody, edits));
+          handleStatelessMcpRequest(createServer, req, res, parsedBody));
         return;
       } else if (sessionMode === "auto" && req.method === "GET") {
         sendMethodNotAllowed(res, "POST, OPTIONS", "Standalone SSE GET stream requires an active MCP session");
@@ -339,16 +370,15 @@ export async function startHttpMcpServer(input: RuntimeConfig): Promise<RunningH
 }
 
 async function handleStatelessMcpRequest(
-  config: RuntimeConfig,
+  createServer: () => McpServer,
   req: IncomingMessage,
   res: ServerResponse,
-  parsedBody: unknown,
-  edits?: WorkspaceEditService
+  parsedBody: unknown
 ): Promise<void> {
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined
   });
-  const server = createRegisteredMcpServer(config, edits);
+  const server = createServer();
   res.once("close", () => {
     void transport.close().catch(() => undefined);
   });
@@ -356,7 +386,7 @@ async function handleStatelessMcpRequest(
   await transport.handleRequest(req, res, parsedBody);
 }
 
-export function registerSecureTools(server: McpServer, input: RuntimeConfig, providedEdits?: WorkspaceEditService): void {
+export function registerSecureTools(server: Pick<McpServer, "registerTool">, input: RuntimeConfig, providedEdits?: WorkspaceEditService): void {
   const config = enforceSafetyMode(input);
   const registeredTools = new Set(registeredToolNamesForConfig(config));
   const toolOptions = {
@@ -886,7 +916,8 @@ async function authenticateHttpRequest(
   req: IncomingMessage,
   config: RuntimeConfig,
   trustedToken: string,
-  relayJwtVerifier?: RelayJwtVerifier
+  relayJwtVerifier?: RelayJwtVerifier,
+  workspace = false
 ): Promise<HttpAuthResult> {
   if (config.server.authMode !== "relay-jwt") {
     if (!validateBearerToken(req, trustedToken)) {
@@ -943,7 +974,7 @@ async function authenticateHttpRequest(
   return {
     ok: true,
     grantId: verified.claims.gid,
-    confirmPublication: config.safetyMode === "workspace-direct-edit" && relayJwt
+    confirmPublication: (workspace || config.safetyMode === "workspace-direct-edit") && relayJwt
       ? () => confirmRelayPublication(relayJwt.expectedAudience, bearerToken, verified.claims.exp, config.relay.proxyUrl)
       : undefined
   };

@@ -906,7 +906,7 @@ async function readBridgeStateIfExists(statePath: string): Promise<BridgeState |
   return parsed.success ? parsed.data : undefined;
 }
 
-async function readRelayStateIfExists(relayStatePath: string): Promise<RelayConnectorState | undefined> {
+export async function readRelayStateIfExists(relayStatePath: string): Promise<RelayConnectorState | undefined> {
   const raw = await readRegularJsonIfExists(relayStatePath);
   if (!raw) return undefined;
   const parsed = RelayConnectorStateSchema.safeParse(raw);
@@ -1182,7 +1182,7 @@ export async function restartBridge(rawOptions: BridgeStartOptions): Promise<Bri
   });
 }
 
-function bindDirectEditWorkspace(config: RuntimeConfig, options: BridgeStartOptions, runtimeEntry: string) {
+export function bindDirectEditWorkspace(config: RuntimeConfig, options: BridgeStartOptions, runtimeEntry: string) {
   if (config.safetyMode !== "workspace-direct-edit") return;
   const edits = new WorkspaceEditService(config.workspace.root, options.baseConfig?.workspace.directEditIdentity);
   const trustedFiles = [runtimeEntry, options.extensionsConfig].filter((candidate): candidate is string => Boolean(candidate));
@@ -1783,9 +1783,9 @@ export async function inspectEnvironment(
   };
 }
 
-export async function readRecentAuditEntries(projectRootInput: string, limit = 50): Promise<AuditLogEntry[]> {
+export async function readRecentAuditEntries(projectRootInput: string, limit = 50, activeConfig?: RuntimeConfig): Promise<AuditLogEntry[]> {
   const boundedLimit = Math.max(1, Math.min(500, Math.floor(limit)));
-  const config = await readRuntimeConfigIfExists(projectRootInput);
+  const config = activeConfig ?? await readRuntimeConfigIfExists(projectRootInput);
   if (!config?.audit.enabled) return [];
   let records: unknown[];
   try {
@@ -2265,7 +2265,9 @@ function planRelayAuthorization(
   };
 }
 
-async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: string, capabilities: RelayCapability[]): Promise<RelayStartupPlan> {
+export async function prepareRelayConnector(
+  options: BridgeStartOptions, realStateDir: string, capabilities: RelayCapability[], workspaceScope?: string[]
+): Promise<RelayStartupPlan> {
   const rawRelayBaseUrl = options.relayBaseUrl;
   if (!rawRelayBaseUrl) {
     throw new Error("--relay-base-url is required with --tunnel worker-relay");
@@ -2288,10 +2290,13 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     (!wantConnectorId || wantConnectorId === existing.connectorId)
   ) {
     // A pre-upgrade managed config is evidence only for its own connector and generation.
-    const expanded = desiredAuthMode === "oauth" && expandsRelayAccess(existing, savedRuntime, capabilities);
+    const expanded = desiredAuthMode === "oauth" && (expandsRelayAccess(existing, savedRuntime, capabilities) ||
+      workspaceScope?.some(key => !existing.workspaceScope?.includes(key)) === true);
     const local = { ...existing, relayBaseUrl: target.normalizedUrl, pairingSecretEnv, adminTokenEnv,
+      ...(workspaceScope ? { workspaceScope } : {}),
       authorizedCapabilities: desiredAuthMode === "oauth" ? capabilities : undefined };
-    const capabilitiesChanged = local.authorizedCapabilities?.join() !== existing.authorizedCapabilities?.join();
+    const capabilitiesChanged = local.authorizedCapabilities?.join() !== existing.authorizedCapabilities?.join() ||
+      local.workspaceScope?.join() !== existing.workspaceScope?.join();
     const needsAuthSync =
       expanded ||
       existing.authMode !== desiredAuthMode ||
@@ -2428,6 +2433,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     connectorId,
     relayBaseUrl: target.normalizedUrl,
     pairingSecret: provisioned.pairingSecret,
+    workspaceScope,
     pairingSecretEnv,
     adminTokenEnv,
     authMode: desiredAuthMode,

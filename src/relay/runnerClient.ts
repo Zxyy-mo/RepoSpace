@@ -43,6 +43,7 @@ export type RelayRunnerOptions = {
   heartbeatIntervalMs: number;
   heartbeatTimeoutMs: number;
   signal?: AbortSignal;
+  onAttached?: (attached: boolean) => void;
   log?: (line: string) => void;
 };
 
@@ -123,6 +124,7 @@ function connectOnce(url: string, options: RelayRunnerOptions, log: (line: strin
     const finish = (error?: Error): void => {
       if (settled) return;
       settled = true;
+      options.onAttached?.(false);
       options.signal?.removeEventListener("abort", onAbort);
       clearInterval(staleCheckTimer);
       clearInterval(keepaliveTimer);
@@ -161,6 +163,7 @@ function connectOnce(url: string, options: RelayRunnerOptions, log: (line: strin
       if (!message) return;
       switch (message.type) {
         case "hello-ack":
+          options.onAttached?.(true);
           log(`Relay accepted connector "${message.connectorId}".`);
           break;
         case "request-start":

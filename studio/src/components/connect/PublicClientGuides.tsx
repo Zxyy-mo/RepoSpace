@@ -35,7 +35,7 @@ export function PublicClientGuides({
   oauthSectionRef,
   onOpenStaticClientSection
 }: {
-  project: StudioProject;
+  project: Pick<StudioProject, "id" | "name" | "projectRoot">;
   status: BridgeStatusSnapshot | null;
   safeEndpointUrl: string | null;
   effectiveRelayBaseUrl: string;

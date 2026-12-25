@@ -52,6 +52,11 @@ type PreparedDirectCommand = DirectCommand & {
 
 const activeTasks = new Map<string, ActiveSandboxTask>();
 
+// Different projects can use the same client operationId in a shared MCP process.
+function activeTaskKey(config: RuntimeConfig, id: string) {
+  return config.workspace.root + "\0" + id;
+}
+
 export async function runSandboxCommand(
   config: RuntimeConfig,
   input: {
@@ -78,7 +83,7 @@ export async function runSandboxCommand(
         if (saved.publishFingerprint !== publishFingerprint) throw new StructuredToolError({
           code: "EDIT_ID_REUSED", category: "validation", message: "operationId already names a different command."
         });
-        const active = activeTasks.get(id);
+        const active = activeTasks.get(activeTaskKey(config, id));
         return { task: active ? saved : (await sandboxTaskStatus(config, id)).task, active, autoStarted: false };
       }
     }
@@ -120,7 +125,7 @@ export async function runSandboxCommand(
 
 export async function sandboxTaskStatus(config: RuntimeConfig, taskId: string) {
   let task = await readSandboxTask(config, taskId);
-  if (task.status === "running" && !activeTasks.has(taskId)) {
+  if (task.status === "running" && !activeTasks.has(activeTaskKey(config, taskId))) {
     await terminateOrphanContainerTask(config, task);
     if (task.snapshotPath) await removeWorkspaceSnapshot(task.snapshotPath);
     task = finishTask(task, "interrupted");
@@ -169,7 +174,7 @@ export async function cancelSandboxTask(config: RuntimeConfig, taskId: string, r
   const task = await readSandboxTask(config, taskId);
   if (task.status !== "running") return { task: publicTask(task) };
   const cancellation = { requestedAt: new Date().toISOString(), reason: reason?.trim() || undefined };
-  const active = activeTasks.get(taskId);
+  const active = activeTasks.get(activeTaskKey(config, taskId));
   if (active) {
     if (active.publishing) return { task: publicTask(await active.completion) };
     active.cancellation ??= cancellation;
@@ -250,7 +255,7 @@ function attachTask(
     rejectCompletion = reject;
   });
   const active: ActiveSandboxTask = { child, containerId, docker, completion };
-  activeTasks.set(task.id, active);
+  activeTasks.set(activeTaskKey(config, task.id), active);
   void completion.catch(() => undefined);
 
   child.stdout.on("data", (chunk: Buffer) => stdoutSink.append(chunk));
@@ -317,7 +322,7 @@ function attachTask(
       rejectCompletion(error);
     } finally {
       if (direct) await removeWorkspaceSnapshot(direct.snapshot.workspacePath).catch(() => undefined);
-      activeTasks.delete(task.id);
+      activeTasks.delete(activeTaskKey(config, task.id));
     }
   };
 

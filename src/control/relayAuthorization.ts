@@ -17,6 +17,9 @@ export const RelayConnectorStateSchema = z.object({
   authMode: RelayAuthModeSchema.default("bearer"),
   authGeneration: z.string().min(1).max(128).optional(),
   authorizedCapabilities: z.array(RelayCapabilitySchema).optional(),
+  // Per-project grants for a shared connector. A union of tool names alone
+  // cannot distinguish adding a second writable repository from a restart.
+  workspaceScope: z.array(z.string().min(1).max(128)).optional(),
   createdAt: z.string().optional(),
   rotatedAt: z.string().optional()
 });

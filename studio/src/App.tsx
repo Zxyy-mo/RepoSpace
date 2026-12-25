@@ -7,7 +7,7 @@ import { LoginView } from "@/pages/LoginView";
 import { RelayDeploymentContext } from "@/components/WorkerRelayDeployGuide";
 
 const StudioDashboard = React.lazy(() =>
-  import("@/pages/StudioDashboard").then((mod) => ({ default: mod.StudioDashboard }))
+  import("@/pages/WorkspaceDashboard").then((mod) => ({ default: mod.WorkspaceDashboard }))
 );
 
 function BootScreen({ label }: { label: string }) {
