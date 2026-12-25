@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildWindowsOpenFileDialogScript,
+  buildWindowsRelayTerminalScript,
   isNativeFolderPickerSupported,
   isNativePickerCancelError,
   normalizePickedPath,
@@ -73,14 +74,54 @@ describe("Studio native file and directory pickers", () => {
     const headers = { Authorization: `Bearer ${studio.bootstrapToken}` };
     const session = (await (await fetch(`${studio.url}/api/session`, { headers })).json()) as {
       platform?: string;
+      relayDeployCommand?: string;
     };
     expect(session.platform).toBe(process.platform);
+    expect(session.relayDeployCommand).toMatch(/repospace\.mjs' relay deploy$/);
+    expect(await (await fetch(studio.url + "/api/session")).json()).not.toHaveProperty("relayDeployCommand");
+    const terminal = studio.url + "/api/relay/deploy-terminal";
+    const post = { method: "POST", body: JSON.stringify({ desktopOAuth: true, command: "unexpected" }) };
+    expect((await fetch(terminal, { ...post, headers })).status).toBe(403);
+    expect((await fetch(terminal, { ...post, headers: { "X-Studio-Request": "1" } })).status).toBe(401);
+    expect((await fetch(terminal, { ...post, headers: { ...headers, "X-Studio-Request": "1" } })).status).toBe(400);
 
     const listed = (await (await fetch(`${studio.url}/api/projects`, { headers })).json()) as {
       nativeFolderPickerSupported: boolean;
     };
     expect(listed.nativeFolderPickerSupported).toBe(isNativeFolderPickerSupported(process.platform));
   });
+
+  it.runIf(process.platform === "win32")("returns the selected shell folder verbatim and nothing on cancel", async () => {
+    const parent = await privateFixture("repospace-picker-");
+    tempDirs.push(parent);
+    const child = path.join(parent, "测试项目 Demo");
+    await fs.mkdir(child);
+
+    // Keep the real Explorer options and IShellItem conversion. Substitute the modal
+    // UI calls so this runs unattended, without opening a window even on fallback.
+    const [picker] = buildWindowsOpenFileDialogScript("directory").split("$unm =");
+    const probe = picker
+      .replace("$browser = New-Object System.Windows.Forms.FolderBrowserDialog", "throw 'Explorer picker unavailable'")
+      .replace("$hr = $dialog.GetMethod('Show').Invoke($dlg, @($owner.Handle))", `
+        [void]$dialog.GetMethod('GetOptions').Invoke($dlg, $options)
+        if (-not ($options[0] -band $fos::FOS_PICKFOLDERS)) { throw 'Missing folder mode' }
+        $hr = if ($env:PICKED_FOLDER) { 0 } else { -2147023673 }`)
+      .replace("[void]$dialog.GetMethod('GetResult').Invoke($dlg, $result)",
+        "$result[0] = [System.Windows.Forms.FileDialog].GetMethod('GetShellItemForPath', $bf).Invoke($null, @($env:PICKED_FOLDER))");
+    expect(probe).not.toContain("GetMethod('Show')");
+    expect(probe).not.toContain("New-Object System.Windows.Forms.FolderBrowserDialog");
+    const script = `$ErrorActionPreference = 'Stop'
+${probe}
+$picked = Show-StudioPicker $null
+if ($picked) { [Console]::Out.Write($picked) }`;
+    for (const folder of [child, parent, ""]) {
+      const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", script], {
+        env: { ...process.env, PICKED_FOLDER: folder },
+        windowsHide: true, encoding: "utf8", timeout: 10000
+      });
+      expect(stdout).toBe(folder);
+    }
+  }, 35000);
 
   it("builds valid foreground-promoted Windows PowerShell dialog scripts for directory and file picking", async () => {
     const dirScript = buildWindowsOpenFileDialogScript("directory");
@@ -95,14 +136,25 @@ describe("Studio native file and directory pickers", () => {
       expect(script).toContain("Screen]::FromPoint");
       expect(script).toContain("[void]$owner.ShowDialog()");
     }
-    expect(dirScript).toContain("$dlg.ValidateNames = $false");
+    expect(dirScript).toContain("FOS_PICKFOLDERS");
+    expect(dirScript).toContain("FOS_FORCEFILESYSTEM");
+    expect(dirScript).toContain("SIGDN_FILESYSPATH");
+    expect(dirScript).toContain("0x800704C7");
+    expect(dirScript).not.toContain("System.Windows.Forms.OpenFileDialog");
+    expect(dirScript).not.toContain("__repospace_folder__");
+    expect(dirScript).not.toContain("Split-Path");
+    expect(fileScript).toContain("System.Windows.Forms.OpenFileDialog");
     expect(fileScript).toContain("$dlg.CheckFileExists = $true");
+    expect(fileScript).not.toContain("FOS_PICKFOLDERS");
+    expect(buildWindowsRelayTerminalScript(false)).not.toContain("--desktop-oauth");
+    expect(buildWindowsRelayTerminalScript(true)).toContain("--desktop-oauth");
 
     if (process.platform === "win32") {
       const checkDir = await privateFixture("repospace-ps-parse-");
       tempDirs.push(checkDir);
       for (const [name, script] of [
         ["dir.ps1", dirScript],
+        ["relay.ps1", buildWindowsRelayTerminalScript(true)],
         ["file.ps1", fileScript]
       ] as const) {
         const scriptPath = path.join(checkDir, name);

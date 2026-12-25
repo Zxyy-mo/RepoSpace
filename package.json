@@ -16,6 +16,11 @@
     "bin/",
     "dist/",
     "studio/dist/",
+    "scripts/deploy_relay.mjs",
+    "relay/package.json",
+    "relay/package-lock.json",
+    "relay/src/*.ts",
+    "relay/wrangler.toml",
     "examples/first-project/note.txt",
     "scripts/workspace_edit.py",
     "LICENSE",
@@ -25,7 +30,7 @@
     "SOURCES.md"
   ],
   "scripts": {
-    "prepack": "npm run build:all",
+    "prepack": "npm run build:all && npm --prefix relay/console run build -- --outDir ../../dist/relay-console --emptyOutDir",
     "build": "tsc -p tsconfig.json",
     "build:studio": "npm run build --prefix studio",
     "build:all": "npm run build && npm run build:studio",

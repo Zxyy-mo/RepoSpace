@@ -3,7 +3,6 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -27,11 +26,14 @@ import { detectLocalSystemProxy } from "../net/envProxy.js";
 import { discoverLocalAgents } from "../codexHandoff/agentDiscovery.js";
 import { listWorkerHeartbeats } from "../codexHandoff/workerHeartbeat.js";
 import {
+  ClientPresetSchema,
   DEFAULT_MCP_PORT,
+  MissingRelayAdminTokenError,
   REPO_ROOT,
   commandExists,
   createRelayStaticOAuthClient,
   deleteRelayStaticOAuthClient,
+  discoverRunningCliBridgesInDefaultStateDir,
   ensureSafeStateDir,
   getBridgeStatus,
   getEnvTrustedRelayBaseUrl,
@@ -55,11 +57,18 @@ import {
   type MultiProjectSnippetEntry
 } from "../control/clientSnippets.js";
 import {
+  StudioAccessModeSchema,
   StudioProjectRegistry,
   defaultStudioRegistryPath,
   type StudioProjectRecord
 } from "./projectRegistry.js";
-import { CLIENT_PRESET_SETTINGS } from "../control/clientPresetSettings.js";
+import { isCustomServiceStateRoot, resolveServiceStateRoot } from "../utils/serviceState.js";
+import {
+  removeStudioInstanceState,
+  studioInstanceStateDir,
+  writeStudioInstanceState
+} from "./instanceState.js";
+import { CLIENT_PRESET_SETTINGS, isValidExactHttpsRedirectUri, MAX_STATIC_REDIRECT_URIS } from "../control/clientPresetSettings.js";
 import { canExportToExtension, isStaticBearerToken } from "../control/exportPolicy.js";
 import { secretEquals } from "../utils/secretEquals.js";
 import { TaskNotifications } from "./taskNotifications.js";
@@ -72,6 +81,7 @@ const STUDIO_COOKIE_NAME = "repospace_studio_session";
 const MAX_STUDIO_BODY_BYTES = 256 * 1024;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const STUDIO_LOGIN_TICKET_TTL_MS = 5 * 60 * 1000;
+const MAX_ACTIVE_LOGIN_TICKETS = 8;
 const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_LOCKOUT_MS = 60 * 1000;
 
@@ -83,6 +93,10 @@ export type StudioServerOptions = {
   runtimeEntry?: string;
   trustedRelayBaseUrls?: string[];
   registryPath?: string;
+  discoverCliProjects?: boolean;
+  instanceStateDir?: string | false;
+  buildFingerprint?: string;
+  onShutdownRequested?: () => void;
 };
 
 export type RunningStudioServer = {
@@ -90,11 +104,23 @@ export type RunningStudioServer = {
   url: string;
   authUrl: string;
   bootstrapToken: string;
+  instanceId?: string;
+  reopenSecret?: string;
+  buildFingerprint?: string;
   close(): Promise<void>;
 };
 
 const LoginSchema = z.object({
   token: z.string().min(1).max(512)
+});
+
+const StudioReopenRequestSchema = z.object({
+  instanceId: z.string().min(1).max(128),
+  mintTicket: z.boolean().optional()
+});
+
+const StudioShutdownRequestSchema = z.object({
+  instanceId: z.string().min(1).max(128)
 });
 
 const ProjectRootSchema = z.object({
@@ -107,9 +133,10 @@ const ScanAgentsSchema = z.object({
 });
 
 const BridgeStartRequestSchema = z.object({
+  expectedProjectUpdatedAt: z.string().max(64).optional(),
   handoffAgents: AgentPathsSchema.optional(),
   projectRoot: z.string().min(1).max(4096),
-  clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
+  clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
   tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
   port: z.number().int().min(1).max(65535).optional(),
@@ -153,7 +180,7 @@ const AddProjectSchema = z.object({
   name: z.string().max(120).optional(),
   projectRoot: z.string().min(1).max(4096),
   port: z.number().int().min(1).max(65535).optional(),
-  clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
+  clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
   handoffAgents: AgentPathsSchema.optional(),
   tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
@@ -175,9 +202,10 @@ const AddProjectSchema = z.object({
 });
 
 const UpdateProjectSchema = z.object({
+  convertToStudioMode: StudioAccessModeSchema.optional(),
   name: z.string().min(1).max(120).optional(),
   port: z.number().int().min(1).max(65535).optional(),
-  clientPreset: z.enum(["gemini-superassistant", "gemini-devmode", "local-cli", "chatgpt"]).optional(),
+  clientPreset: ClientPresetSchema.optional(),
   safetyMode: SafetyModeSchema.optional(),
   handoffAgents: AgentPathsSchema.optional(),
   tunnel: z.enum(["none", "local", "external", "cloudflare", "worker-relay"]).optional(),
@@ -212,6 +240,8 @@ const RelayOAuthAdminRequestSchema = z.object({
 
 const RelayStaticOAuthClientRequestSchema = RelayOAuthAdminRequestSchema.extend({
   clientName: z.string().max(120).optional(),
+  redirectUris: z.array(z.string().refine(isValidExactHttpsRedirectUri, "Expected an exact HTTPS callback URL."))
+    .min(1).max(MAX_STATIC_REDIRECT_URIS).optional(),
   allowVertexRedirect: z.boolean().optional()
 });
 
@@ -235,14 +265,17 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
   const defaultProjectRoot = options.defaultProjectRoot?.trim() ? path.resolve(options.defaultProjectRoot) : undefined;
   const staticDir = path.resolve(options.staticDir ?? path.join(REPO_ROOT, "studio", "dist"));
   const bootstrapToken = options.bootstrapToken ?? randomBytes(32).toString("base64url");
-  const loginTicket = randomBytes(32).toString("base64url");
-  let ticketExpiresAt = 0;
+  const instanceId = randomBytes(16).toString("hex");
+  const reopenSecret = randomBytes(32).toString("base64url");
+  const buildFingerprint = options.buildFingerprint ?? (await readCachedBuildFingerprint());
+  const loginTickets = new Map<string, number>();
   let ephemeralTestRegistryDir: string | undefined;
   let resolvedRegistryPath = options.registryPath;
   if (!resolvedRegistryPath) {
     if (process.env.VITEST) {
       ephemeralTestRegistryDir = path.join(
-        os.tmpdir(),
+        resolveServiceStateRoot(),
+        "test-registries",
         `repospace-studio-reg-${randomBytes(8).toString("hex")}`
       );
       resolvedRegistryPath = path.join(ephemeralTestRegistryDir, "studio-projects.json");
@@ -251,19 +284,82 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
     }
   }
   const registry = new StudioProjectRegistry(resolvedRegistryPath);
+  const discoverCliProjects = options.discoverCliProjects ?? (!process.env.VITEST && !isCustomServiceStateRoot());
   const notifications = new TaskNotifications(registry);
+  const resolvedInstanceStateDir =
+    options.instanceStateDir === false
+      ? undefined
+      : typeof options.instanceStateDir === "string"
+        ? options.instanceStateDir
+        : process.env.VITEST
+          ? undefined
+          : studioInstanceStateDir();
 
   const sessions = new Map<string, number>();
   let failedLoginCount = 0;
   let loginLockedUntil = 0;
   let boundPort = requestedPort;
+  let serverUrl = `http://127.0.0.1:${requestedPort}`;
+  let closingPromise: Promise<void> | undefined;
 
-  function attemptLogin(res: ServerResponse, validate: () => boolean, invalidStatus: number, invalidMessage: string): boolean {
+  function pruneExpiredTickets(now: number): void {
+    for (const [hash, expiresAt] of loginTickets.entries()) {
+      if (expiresAt <= now) loginTickets.delete(hash);
+    }
+  }
+
+  function mintLoginTicket(): { authUrl: string; expiresInMs: number } {
+    const now = Date.now();
+    pruneExpiredTickets(now);
+    while (loginTickets.size >= MAX_ACTIVE_LOGIN_TICKETS) {
+      const oldest = loginTickets.keys().next().value;
+      if (!oldest) break;
+      loginTickets.delete(oldest);
+    }
+    const ticket = randomBytes(32).toString("base64url");
+    loginTickets.set(sha256Hex(ticket), now + STUDIO_LOGIN_TICKET_TTL_MS);
+    return {
+      authUrl: `${serverUrl}/auth?ticket=${encodeURIComponent(ticket)}`,
+      expiresInMs: STUDIO_LOGIN_TICKET_TTL_MS
+    };
+  }
+
+  function consumeLoginTicket(providedTicket: string): boolean {
+    if (!providedTicket || providedTicket.length > 256) return false;
+    const now = Date.now();
+    pruneExpiredTickets(now);
+    const providedHash = sha256Hex(providedTicket);
+    let matchedHash: string | undefined;
+    for (const [storedHash, expiresAt] of loginTickets.entries()) {
+      if (expiresAt > now && secretEquals(storedHash, providedHash)) {
+        matchedHash = storedHash;
+      }
+    }
+    if (!matchedHash) return false;
+    loginTickets.delete(matchedHash);
+    return true;
+  }
+
+  function attemptLogin(
+    res: ServerResponse,
+    validate: () => boolean,
+    invalidStatus: number,
+    invalidMessage: string,
+    htmlRedirect?: boolean
+  ): boolean {
     const now = Date.now();
     if (loginLockedUntil > now) {
       const retryAfterSeconds = Math.ceil((loginLockedUntil - now) / 1000);
       res.setHeader("Retry-After", String(retryAfterSeconds));
-      sendJson(res, 429, { error: `Too many failed attempts. Retry in ${retryAfterSeconds}s.` });
+      if (htmlRedirect) {
+        res.writeHead(303, {
+          Location: `/?auth=locked&retryAfter=${retryAfterSeconds}`,
+          "Cache-Control": "no-store"
+        });
+        res.end();
+      } else {
+        sendJson(res, 429, { error: `Too many failed attempts. Retry in ${retryAfterSeconds}s.` });
+      }
       return false;
     }
     if (loginLockedUntil) {
@@ -274,12 +370,22 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       if (++failedLoginCount >= LOGIN_FAILURE_LIMIT) {
         loginLockedUntil = now + LOGIN_LOCKOUT_MS;
       }
-      sendJson(res, invalidStatus, { error: invalidMessage });
+      if (htmlRedirect) {
+        res.writeHead(303, {
+          Location: "/?auth=expired",
+          "Cache-Control": "no-store"
+        });
+        res.end();
+      } else {
+        sendJson(res, invalidStatus, { error: invalidMessage });
+      }
       return false;
     }
     failedLoginCount = 0;
     return true;
   }
+
+  let closeServer!: () => Promise<void>;
 
   const httpServer = http.createServer(async (req, res) => {
     try {
@@ -296,14 +402,23 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       if (pathname === "/auth" && method === "GET") {
         res.setHeader("Cache-Control", "no-store");
         const providedTicket = parsedUrl.searchParams.get("ticket") ?? "";
+        if (hasValidSessionCookie(req, sessions)) {
+          if (providedTicket) consumeLoginTicket(providedTicket);
+          res.writeHead(302, {
+            Location: "/",
+            "Cache-Control": "no-store"
+          });
+          res.end();
+          return;
+        }
         const accepted = attemptLogin(
           res,
-          () => ticketExpiresAt > Date.now() && secretEquals(providedTicket, loginTicket),
+          () => consumeLoginTicket(providedTicket),
           403,
-          "Studio sign-in link is invalid or expired. Sign in with your local access token."
+          "Studio sign-in link is invalid or expired. Sign in with your local access token.",
+          wantsHtmlNavigation(req)
         );
         if (!accepted) return;
-        ticketExpiresAt = 0;
         const sessionCookieValue = createSession(sessions);
         res.writeHead(302, {
           Location: "/",
@@ -322,14 +437,25 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
           pathname,
           parsedUrl,
           boundPort,
+          serverUrl,
+          instanceId,
+          reopenSecret,
+          buildFingerprint,
           defaultProjectRoot,
           bootstrapToken,
           runtimeEntry: options.runtimeEntry,
           trustedRelayBaseUrls: options.trustedRelayBaseUrls,
           registry,
+          discoverCliProjects,
           notifications,
           sessions,
-          attemptLogin
+          attemptLogin,
+          mintLoginTicket,
+          requestShutdown: () => {
+            void closeServer().finally(() => {
+              options.onShutdownRequested?.();
+            });
+          }
         });
         return;
       }
@@ -342,6 +468,13 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       await serveStaticAsset(res, staticDir, pathname, method === "HEAD");
     } catch (error) {
       if (!res.headersSent) {
+        if (error instanceof MissingRelayAdminTokenError) {
+          sendJson(res, 400, {
+            code: "RELAY_ADMIN_TOKEN_REQUIRED",
+            error: "此操作需要 Worker 管理令牌（RELAY_ADMIN_TOKEN）。首次配对、更新授权或轮换密钥时，请填写部署时生成的管理令牌。"
+          });
+          return;
+        }
         const message = error instanceof Error ? error.message : String(error);
         const status = error instanceof RequestBodyError ? error.status
           : error instanceof StudioHttpError ? error.statusCode : 500;
@@ -366,30 +499,64 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
     throw new Error("Studio HTTP server did not expose a TCP port");
   }
   boundPort = address.port;
+  serverUrl = `http://127.0.0.1:${boundPort}`;
   await notifications.start();
 
-  const url = `http://127.0.0.1:${boundPort}`;
-  ticketExpiresAt = Date.now() + STUDIO_LOGIN_TICKET_TTL_MS;
-  const authUrl = `${url}/auth?ticket=${encodeURIComponent(loginTicket)}`;
-
-  return {
-    port: boundPort,
-    url,
-    authUrl,
-    bootstrapToken,
-    close: async () => {
+  closeServer = async (): Promise<void> => {
+    if (closingPromise) return closingPromise;
+    closingPromise = (async () => {
       sessions.clear();
+      loginTickets.clear();
+      if (resolvedInstanceStateDir) {
+        await removeStudioInstanceState(boundPort, instanceId, resolvedInstanceStateDir).catch(() => undefined);
+      }
       await notifications.stop();
+      httpServer.closeIdleConnections?.();
       await new Promise<void>((resolve, reject) => {
         httpServer.close((error) => {
-          if (error) reject(error);
+          if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);
           else resolve();
         });
       });
       if (ephemeralTestRegistryDir) {
         await fs.rm(ephemeralTestRegistryDir, { recursive: true, force: true }).catch(() => undefined);
       }
+    })();
+    return closingPromise;
+  };
+
+  if (resolvedInstanceStateDir) {
+    try {
+      await writeStudioInstanceState(
+        {
+          version: 1,
+          instanceId,
+          pid: process.pid,
+          port: boundPort,
+          url: serverUrl,
+          reopenSecret,
+          startedAt: new Date().toISOString(),
+          packageVersion: REPOSPACE_VERSION,
+          ...(buildFingerprint ? { buildFingerprint } : {})
+        },
+        resolvedInstanceStateDir
+      );
+    } catch {
+      // Non-fatal: Studio still operates on loopback even if private state cannot be written.
     }
+  }
+
+  const { authUrl } = mintLoginTicket();
+
+  return {
+    port: boundPort,
+    url: serverUrl,
+    authUrl,
+    bootstrapToken,
+    instanceId,
+    reopenSecret,
+    ...(buildFingerprint ? { buildFingerprint } : {}),
+    close: closeServer
   };
 }
 
@@ -424,14 +591,27 @@ async function handleApiRequest(context: {
   pathname: string;
   parsedUrl: URL;
   boundPort: number;
+  serverUrl: string;
+  instanceId: string;
+  reopenSecret: string;
+  buildFingerprint?: string;
   defaultProjectRoot?: string;
   bootstrapToken: string;
   runtimeEntry?: string;
   trustedRelayBaseUrls?: string[];
   registry: StudioProjectRegistry;
+  discoverCliProjects: boolean;
   notifications: TaskNotifications;
   sessions: Map<string, number>;
-  attemptLogin: (res: ServerResponse, validate: () => boolean, invalidStatus: number, invalidMessage: string) => boolean;
+  attemptLogin: (
+    res: ServerResponse,
+    validate: () => boolean,
+    invalidStatus: number,
+    invalidMessage: string,
+    htmlRedirect?: boolean
+  ) => boolean;
+  mintLoginTicket: () => { authUrl: string; expiresInMs: number };
+  requestShutdown: () => void;
 }): Promise<void> {
   const {
     req,
@@ -440,11 +620,16 @@ async function handleApiRequest(context: {
     pathname,
     parsedUrl,
     boundPort,
+    serverUrl,
+    instanceId,
+    reopenSecret,
+    buildFingerprint,
     defaultProjectRoot,
     bootstrapToken,
     runtimeEntry,
     trustedRelayBaseUrls,
     registry,
+    discoverCliProjects,
     sessions
   } = context;
   const envTrustedRelayBaseUrl = getEnvTrustedRelayBaseUrl();
@@ -471,6 +656,7 @@ async function handleApiRequest(context: {
       version: REPOSPACE_VERSION,
       studioPort: boundPort,
       mcpDefaultPort: DEFAULT_MCP_PORT,
+      ...(authenticated ? { relayDeployCommand: relayDeployCommand() } : {}),
       ...(authenticated && configuredTrustedRelayUrls[0]
         ? { trustedRelayBaseUrl: configuredTrustedRelayUrls[0] }
         : {})
@@ -500,6 +686,72 @@ async function handleApiRequest(context: {
     }
     res.setHeader("Set-Cookie", buildClearSessionCookie());
     sendJson(res, 200, { authenticated: false });
+    return;
+  }
+
+  if (pathname === "/api/session/ticket" && method === "POST") {
+    if (hasBrowserRequestHeaders(req)) {
+      sendJson(res, 403, { error: "Local CLI control endpoint rejects browser requests." });
+      return;
+    }
+    const body = StudioReopenRequestSchema.safeParse(await readJsonRequestBody(req, MAX_STUDIO_BODY_BYTES, {}));
+    const secretHeader = req.headers["x-studio-reopen-secret"];
+    const providedSecret = Array.isArray(secretHeader) ? secretHeader[0] : secretHeader;
+    const accepted = context.attemptLogin(
+      res,
+      () =>
+        body.success &&
+        typeof providedSecret === "string" &&
+        providedSecret.length > 0 &&
+        secretEquals(providedSecret, reopenSecret) &&
+        secretEquals(body.data.instanceId, instanceId),
+      403,
+      "Invalid Studio reopen credentials."
+    );
+    if (!accepted) return;
+    const ticketInfo = body.success && body.data.mintTicket === false ? undefined : context.mintLoginTicket();
+    sendJson(res, 200, {
+      ok: true,
+      instanceId,
+      pid: process.pid,
+      port: boundPort,
+      url: serverUrl,
+      version: REPOSPACE_VERSION,
+      ...(buildFingerprint ? { buildFingerprint } : {}),
+      ...(ticketInfo ? { authUrl: ticketInfo.authUrl, expiresInMs: ticketInfo.expiresInMs } : {})
+    });
+    return;
+  }
+
+  if (pathname === "/api/studio/shutdown" && method === "POST") {
+    if (hasBrowserRequestHeaders(req)) {
+      sendJson(res, 403, { error: "Local CLI control endpoint rejects browser requests." });
+      return;
+    }
+    const body = StudioShutdownRequestSchema.safeParse(await readJsonRequestBody(req, MAX_STUDIO_BODY_BYTES, {}));
+    const secretHeader = req.headers["x-studio-reopen-secret"];
+    const providedSecret = Array.isArray(secretHeader) ? secretHeader[0] : secretHeader;
+    const accepted = context.attemptLogin(
+      res,
+      () =>
+        body.success &&
+        typeof providedSecret === "string" &&
+        providedSecret.length > 0 &&
+        secretEquals(providedSecret, reopenSecret) &&
+        secretEquals(body.data.instanceId, instanceId),
+      403,
+      "Invalid Studio reopen credentials."
+    );
+    if (!accepted) return;
+    res.once("finish", () => {
+      setImmediate(() => context.requestShutdown());
+    });
+    sendJson(res, 202, {
+      ok: true,
+      stopping: true,
+      pid: process.pid,
+      port: boundPort
+    });
     return;
   }
 
@@ -573,6 +825,19 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/bridge/start" && method === "POST") {
     const parsed = await readApiBody(req, BridgeStartRequestSchema);
+    const existingRecord = await registry.findByRoot(parsed.projectRoot);
+    if (parsed.expectedProjectUpdatedAt !== undefined && parsed.expectedProjectUpdatedAt !== existingRecord?.updatedAt) {
+      throw new StudioHttpError(409, "项目配置已更新，请刷新并确认最新配置后再启动。");
+    }
+    if (existingRecord?.managedBy === "cli" && existingRecord.cliMeta && !existingRecord.cliMeta.canRestartInStudio) {
+      const flagList = existingRecord.cliMeta.unrestorableFlags.join(" ");
+      throw new StudioHttpError(
+        409,
+        `该项目包含无法在 Studio 安全还原的自定义 CLI 参数${flagList ? `（${flagList}）` : ""}。请使用原始 CLI 命令启动，或在「模式配置」显式切换为 Local / Public / Extension 后再由 Studio 启动。`
+      );
+    }
+    const existingStatus = await getBridgeStatus({ projectRoot: parsed.projectRoot, includeSecret: false }).catch(() => undefined);
+    const startManagedBy = existingRecord?.managedBy === "cli" ? "cli" : "studio";
     const tunnel = parsed.tunnel ?? CLIENT_PRESET_SETTINGS[parsed.clientPreset ?? "gemini-superassistant"].tunnel;
     const safetyOverrides = safetyModePolicyOverrides(parsed.safetyMode);
     const approvedRelayUrls = [
@@ -582,7 +847,10 @@ async function handleApiRequest(context: {
     const startOptions: BridgeStartOptions = {
       projectRoot: parsed.projectRoot,
       runtime: runtimeEntry,
-      clientPreset: parsed.clientPreset,
+      observeToolCalls: true,
+      managedBy: startManagedBy,
+      ...(startManagedBy === "cli" && existingRecord?.cliMeta ? { cliMeta: existingRecord.cliMeta } : {}),
+      clientPreset: startManagedBy === "cli" ? existingRecord?.cliMeta?.explicitPreset : parsed.clientPreset,
       safetyMode: parsed.safetyMode,
       handoffAgents: parsed.handoffAgents,
       ...safetyOverrides,
@@ -609,7 +877,7 @@ async function handleApiRequest(context: {
       extensions: parsed.extensions,
       skillDirs: parsed.skillDirs,
       restartIfRunning: parsed.restartIfRunning,
-      preserveBaseConfig: true
+      preserveBaseConfig: !(startManagedBy === "studio" && existingStatus?.managedBy === "cli")
     };
     await restartBridge(startOptions);
     const fullStatus = await getBridgeStatus({ projectRoot: parsed.projectRoot, includeSecret: true });
@@ -621,8 +889,10 @@ async function handleApiRequest(context: {
       .upsertByRoot(
         {
           projectRoot: parsed.projectRoot,
+          managedBy: startManagedBy,
+          ...(startManagedBy === "cli" && existingRecord?.cliMeta ? { cliMeta: existingRecord.cliMeta } : {}),
           port: fullStatus.configSummary?.port ?? parsed.port,
-          clientPreset: parsed.clientPreset,
+          clientPreset: startManagedBy === "cli" ? existingRecord?.clientPreset : parsed.clientPreset,
           safetyMode: parsed.safetyMode,
           ...(parsed.handoffAgents !== undefined ? { handoffAgents: parsed.handoffAgents } : {}),
           tunnel,
@@ -673,6 +943,7 @@ async function handleApiRequest(context: {
     ];
     await rotateBridge({
       projectRoot: body.projectRoot,
+      observeToolCalls: true,
       runtime: runtimeEntry,
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
@@ -726,6 +997,7 @@ async function handleApiRequest(context: {
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false,
       clientName: body.clientName,
+      redirectUris: body.redirectUris,
       allowVertexRedirect: body.allowVertexRedirect
     });
     res.setHeader("Cache-Control", "no-store");
@@ -803,6 +1075,12 @@ async function handleApiRequest(context: {
   }
 
   if (pathname === "/api/projects" && method === "GET") {
+    if (discoverCliProjects && !isCustomServiceStateRoot()) {
+      const liveCliProjects = await discoverRunningCliBridgesInDefaultStateDir().catch(() => []);
+      for (const item of liveCliProjects) {
+        await registry.registerCliProject(item).catch(() => undefined);
+      }
+    }
     const records = await registry.listOrSeed(defaultProjectRoot, boundPort);
     const enriched = await Promise.all(
       records.map(async (record) => enrichProjectRecord(record))
@@ -858,6 +1136,8 @@ async function handleApiRequest(context: {
         await restartBridge({
           projectRoot: added.projectRoot,
           runtime: runtimeEntry,
+          observeToolCalls: true,
+          managedBy: "studio",
           clientPreset: added.clientPreset,
           safetyMode: added.safetyMode,
           ...(added.handoffAgents !== undefined ? { handoffAgents: added.handoffAgents } : {}),
@@ -988,30 +1268,32 @@ async function handleApiRequest(context: {
   if (projectIdMatch && method === "PATCH") {
     const projectId = projectIdMatch[1];
     const body = await readApiBody(req, UpdateProjectSchema);
-    const updated = await registry.update(
-      projectId,
-      {
-        name: body.name,
-        port: body.port,
-        clientPreset: body.clientPreset,
-        safetyMode: body.safetyMode,
-        ...(body.handoffAgents !== undefined ? { handoffAgents: body.handoffAgents } : {}),
-        tunnel: body.tunnel,
-        publicBaseUrl: body.publicBaseUrl,
-        relayBaseUrl: body.relayBaseUrl,
-        ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
-        relayConnectorId: body.relayConnectorId,
-        relayAuthMode: body.relayAuthMode,
-        toolProfile: body.toolProfile,
-        toolResultMode: body.toolResultMode,
-        sessionMode: body.sessionMode,
-        maxReadBytes: body.maxReadBytes,
-        maxBatchReadBytes: body.maxBatchReadBytes,
-        maxOutputBytes: body.maxOutputBytes,
-        allowedOrigins: body.allowedOrigins
-      },
-      boundPort
-    );
+    const updated = body.convertToStudioMode
+      ? await registry.convertToStudioMode(projectId, body.convertToStudioMode, boundPort)
+      : await registry.update(
+          projectId,
+          {
+            name: body.name,
+            port: body.port,
+            clientPreset: body.clientPreset,
+            safetyMode: body.safetyMode,
+            ...(body.handoffAgents !== undefined ? { handoffAgents: body.handoffAgents } : {}),
+            tunnel: body.tunnel,
+            publicBaseUrl: body.publicBaseUrl,
+            relayBaseUrl: body.relayBaseUrl,
+            ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
+            relayConnectorId: body.relayConnectorId,
+            relayAuthMode: body.relayAuthMode,
+            toolProfile: body.toolProfile,
+            toolResultMode: body.toolResultMode,
+            sessionMode: body.sessionMode,
+            maxReadBytes: body.maxReadBytes,
+            maxBatchReadBytes: body.maxBatchReadBytes,
+            maxOutputBytes: body.maxOutputBytes,
+            allowedOrigins: body.allowedOrigins
+          },
+          boundPort
+        );
     sendJson(res, 200, { project: await enrichProjectRecord(updated) });
     return;
   }
@@ -1031,6 +1313,14 @@ async function handleApiRequest(context: {
     }
     const removed = await registry.remove(projectId);
     sendJson(res, 200, { removed });
+    return;
+  }
+
+  if (pathname === "/api/relay/deploy-terminal" && method === "POST") {
+    const { desktopOAuth } = await readApiBody(req, z.strictObject({ desktopOAuth: z.boolean() }));
+    if (process.platform !== "win32") throw new StudioHttpError(400, "请复制命令到本机终端运行。");
+    await openRelayDeployTerminal(desktopOAuth);
+    sendJson(res, 202, { opened: true });
     return;
   }
 
@@ -1075,7 +1365,7 @@ async function handleApiRequest(context: {
     ) {
       throw new StudioHttpError(
         400,
-        "当前项目处于 Cloudflare Worker Relay OAuth 2.1 模式，不支持静态 Bearer 的 SuperAssistant HTTP 配置。请直接使用 Gemini DevMode 接入，或切回 Bearer / 仅本机模式。"
+        "当前项目使用 Worker Relay OAuth 2.1，无法导出静态 Bearer 配置。请在 Gemini 的「关联应用」中添加项目 MCP 地址，或切换到 Extension 使用本机代理。"
       );
     }
     if (body.target === "superassistant-http" &&
@@ -1165,12 +1455,18 @@ async function enrichProjectRecord(record: StudioProjectRecord) {
     if (item.action === "allow") allowed += 1;
     else denied += 1;
   }
-  const activePort = status.configSummary?.port ?? record.port;
+  const managedBy = record.managedBy ?? "studio";
+  const cliRuntimeOverride = managedBy === "studio" && Boolean(status.running) && status.managedBy === "cli";
+  const activePort = status.running ? (status.configSummary?.port ?? record.port) : record.port;
   return {
     ...record,
+    managedBy,
     port: activePort,
+    savedPort: record.port,
+    cliRuntimeOverride,
     status,
     auditSummary: {
+      latestAt: recentAudit[0]?.timestamp,
       total: recentAudit.length,
       allowed,
       denied
@@ -1194,34 +1490,72 @@ export function normalizePickedPath(raw: string, platform: NodeJS.Platform = pro
   return trimmed.replace(/\/+$/, "") || "/";
 }
 
-export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): string {
-  const dialogSetup =
-    mode === "directory"
-      ? [
-          "$dlg.Title = '选择要桥接的本地项目文件夹'",
-          "$dlg.Filter = '文件夹|*.__repospace_folder__'",
-          "$dlg.ValidateNames = $false",
-          "$dlg.CheckFileExists = $false",
-          "$dlg.CheckPathExists = $true",
-          "$dlg.FileName = '选择此文件夹'"
-        ]
-      : [
-          "$dlg.Title = '选择本地 Agent 可执行文件或 JS 入口'",
-          "$dlg.Filter = 'Agent 可执行文件 (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs|所有文件 (*.*)|*.*'",
-          "$dlg.CheckFileExists = $true",
-          "$dlg.CheckPathExists = $true"
-        ];
-  const extractResult =
-    mode === "directory"
-      ? "$p = $dlg.FileName; if (-not (Test-Path -LiteralPath $p -PathType Container)) { $p = Split-Path -Parent $p }; $script:picked = $p"
-      : "$script:picked = $dlg.FileName";
+// Windows PowerShell 5.1 ships WinForms' COM definitions for the Explorer dialog.
+// Request folders directly so confirming a highlighted child returns that child.
+const windowsFolderPicker = `
+function Show-StudioPicker($owner) {
+  $title = '选择要桥接的本地项目文件夹'
+  $native = 'System.Windows.Forms.FileDialogNative+'
+  $class = $asm.GetType($native + 'FileOpenDialogRCW')
+  $dialog = $asm.GetType($native + 'IFileDialog')
+  $item = $asm.GetType($native + 'IShellItem')
+  $fos = $asm.GetType($native + 'FOS')
+  $sigdn = $asm.GetType($native + 'SIGDN')
+  if (-not ($class -and $dialog -and $item -and $fos -and $sigdn)) {
+    $browser = New-Object System.Windows.Forms.FolderBrowserDialog
+    try {
+      $browser.Description = $title
+      if ($browser.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+        return $browser.SelectedPath
+      }
+    } finally { $browser.Dispose() }
+    return
+  }
 
+  $dlg = [Activator]::CreateInstance($class)
+  $result = [object[]]@($null)
+  try {
+    $options = [object[]]@($null)
+    [void]$dialog.GetMethod('GetOptions').Invoke($dlg, $options)
+    $options[0] = $options[0] -bor $fos::FOS_PICKFOLDERS -bor $fos::FOS_FORCEFILESYSTEM -bor $fos::FOS_PATHMUSTEXIST
+    [void]$dialog.GetMethod('SetOptions').Invoke($dlg, $options)
+    [void]$dialog.GetMethod('SetTitle').Invoke($dlg, @($title))
+    [void]$dialog.GetMethod('SetOkButtonLabel').Invoke($dlg, @('选择文件夹'))
+    $hr = $dialog.GetMethod('Show').Invoke($dlg, @($owner.Handle))
+    if ($hr -eq 0x800704C7) { return } # ERROR_CANCELLED
+    [Runtime.InteropServices.Marshal]::ThrowExceptionForHR($hr)
+    [void]$dialog.GetMethod('GetResult').Invoke($dlg, $result)
+    $name = [object[]]@($sigdn::SIGDN_FILESYSPATH, $null)
+    [void]$item.GetMethod('GetDisplayName').Invoke($result[0], $name)
+    return $name[1]
+  } finally {
+    if ($result[0]) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($result[0]) }
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($dlg)
+  }
+}`;
+
+const windowsAgentFilePicker = `
+function Show-StudioPicker($owner) {
+  $dlg = New-Object System.Windows.Forms.OpenFileDialog
+  try {
+    $dlg.Title = '选择本地 Agent 可执行文件或 JS 入口'
+    $dlg.Filter = 'Agent 可执行文件 (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs|所有文件 (*.*)|*.*'
+    $dlg.CheckFileExists = $true
+    $dlg.CheckPathExists = $true
+    if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+      return $dlg.FileName
+    }
+  } finally { $dlg.Dispose() }
+}`;
+
+export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): string {
   return [
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
     "Add-Type -AssemblyName System.Windows.Forms",
     "Add-Type -AssemblyName System.Drawing",
     "$asm = [System.Windows.Forms.Form].Assembly",
     "$bf = [System.Reflection.BindingFlags]'Static,Public,NonPublic'",
+    mode === "directory" ? windowsFolderPicker : windowsAgentFilePicker,
     "$unm = $asm.GetType('System.Windows.Forms.UnsafeNativeMethods')",
     "$snm = $asm.GetType('System.Windows.Forms.SafeNativeMethods')",
     "$getWin = if ($unm) { $unm.GetMethod('GetWindow', $bf) } else { $null }",
@@ -1237,9 +1571,8 @@ export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): st
     "$owner.Size = New-Object System.Drawing.Size(1, 1)",
     "$owner.Opacity = 0",
     "$owner.TopMost = $true",
-    "$dlg = New-Object System.Windows.Forms.OpenFileDialog",
-    ...dialogSetup,
     "$script:picked = ''",
+    "$script:pickerError = $null",
     "$script:ticks = 0",
     "$script:promoted = 0",
     "$timer = New-Object System.Windows.Forms.Timer",
@@ -1268,20 +1601,50 @@ export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): st
     "  } catch {}",
     "  $timer.Start()",
     "  try {",
-    "    if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {",
-    `      ${extractResult}`,
-    "    }",
+    "    $script:picked = Show-StudioPicker $owner",
+    "  } catch {",
+    "    $script:pickerError = $_",
     "  } finally {",
     "    $timer.Stop()",
     "    $owner.Close()",
     "  }",
     "})",
     "[void]$owner.ShowDialog()",
-    "if ($script:picked) { [Console]::Out.Write($script:picked) }",
     "$timer.Dispose()",
-    "$dlg.Dispose()",
-    "$owner.Dispose()"
+    "$owner.Dispose()",
+    "if ($script:pickerError) { throw $script:pickerError }",
+    "if ($script:picked) { [Console]::Out.Write($script:picked) }"
   ].join("\n");
+}
+
+function relayDeployCommand(): string {
+  // This branch still shares its version with the published 0.5.1, whose CLI
+  // lacks relay deploy. Use the local CLI for that build and source checkouts.
+  if (REPOSPACE_VERSION !== "0.5.1" && !fsSync.existsSync(path.join(REPO_ROOT, "relay", "console", "package.json"))) {
+    return `npx repospace@${REPOSPACE_VERSION} relay deploy`;
+  }
+  const cli = path.join(REPO_ROOT, "bin", "repospace.mjs");
+  const quoted = process.platform === "win32" ? cli.replace(/['‘’‚‛]/g, "$&$&") : cli.replaceAll("'", "'\\''");
+  return `node -- '${quoted}' relay deploy`;
+}
+
+export function buildWindowsRelayTerminalScript(desktopOAuth: boolean): string {
+  // Only fixed arguments enter the command. Paths are passed as data.
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$arguments = '-- "' + $env:REPOSPACE_RELAY_TERMINAL + '"${desktopOAuth ? " --desktop-oauth" : ""}'`,
+    "Start-Process -FilePath $env:REPOSPACE_NODE -ArgumentList $arguments -WorkingDirectory $env:REPOSPACE_INSTALL -WindowStyle Normal"
+  ].join("\n");
+}
+
+async function openRelayDeployTerminal(desktopOAuth: boolean): Promise<void> {
+  const powershell = path.join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = buildWindowsRelayTerminalScript(desktopOAuth);
+  await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+    windowsHide: true, timeout: 10000, cwd: REPO_ROOT,
+    env: { ...process.env, REPOSPACE_NODE: process.execPath, REPOSPACE_INSTALL: REPO_ROOT,
+      REPOSPACE_RELAY_TERMINAL: path.join(REPO_ROOT, "bin", "relay-terminal.mjs") }
+  });
 }
 
 async function runWindowsPowerShellDialog(script: string): Promise<{ supported: boolean; path?: string; cancelled?: boolean }> {
@@ -1306,8 +1669,6 @@ export function isNativePickerCancelError(error: unknown, platform: NodeJS.Platf
 async function pickDirectoryNatively(): Promise<{ supported: boolean; path?: string; cancelled?: boolean }> {
   try {
     if (process.platform === "win32") {
-      // OpenFileDialog with ValidateNames=$false renders the modern Explorer picker
-      // (with address bar and Quick Access) on Windows 10/11 PowerShell 5.1.
       return await runWindowsPowerShellDialog(buildWindowsOpenFileDialogScript("directory"));
     }
     if (process.platform === "darwin") {
@@ -1476,17 +1837,59 @@ function validateCsrfGuards(req: IncomingMessage, boundPort: number): boolean {
   return originValue === `http://127.0.0.1:${boundPort}` || originValue === `http://localhost:${boundPort}`;
 }
 
-function isAuthorized(req: IncomingMessage, sessions: Map<string, number>, bootstrapToken: string): boolean {
+function hasBrowserRequestHeaders(req: IncomingMessage): boolean {
+  return (
+    req.headers.origin !== undefined ||
+    req.headers.referer !== undefined ||
+    req.headers["sec-fetch-site"] !== undefined ||
+    req.headers["sec-fetch-mode"] !== undefined ||
+    req.headers["sec-fetch-dest"] !== undefined ||
+    req.headers.cookie !== undefined
+  );
+}
+
+function wantsHtmlNavigation(req: IncomingMessage): boolean {
+  const acceptHeader = req.headers.accept;
+  const accept = (Array.isArray(acceptHeader) ? acceptHeader.join(",") : acceptHeader ?? "").toLowerCase();
+  return accept.includes("text/html");
+}
+
+function hasValidSessionCookie(req: IncomingMessage, sessions: Map<string, number>): boolean {
   const cookieToken = readCookie(req, STUDIO_COOKIE_NAME);
-  if (cookieToken) {
-    const hash = sha256Hex(cookieToken);
-    const expiresAt = sessions.get(hash);
-    if (expiresAt && expiresAt > Date.now()) {
-      return true;
+  if (!cookieToken) return false;
+  const hash = sha256Hex(cookieToken);
+  const expiresAt = sessions.get(hash);
+  if (expiresAt && expiresAt > Date.now()) {
+    return true;
+  }
+  if (expiresAt) {
+    sessions.delete(hash);
+  }
+  return false;
+}
+
+async function readCachedBuildFingerprint(): Promise<string | undefined> {
+  const parts: string[] = [];
+  for (const stampPath of [
+    path.join(REPO_ROOT, "node_modules", ".cache", "repospace", "build-stamp.json"),
+    path.join(REPO_ROOT, "studio", "node_modules", ".cache", "repospace", "build-stamp.json")
+  ]) {
+    try {
+      const raw = JSON.parse(await fs.readFile(stampPath, "utf8")) as { inputFingerprint?: unknown };
+      if (typeof raw.inputFingerprint === "string" && raw.inputFingerprint.length > 0) {
+        parts.push(raw.inputFingerprint);
+      }
+    } catch {
+      // Optional cache file created by source-checkout launcher.
     }
-    if (expiresAt) {
-      sessions.delete(hash);
-    }
+  }
+  if (parts.length === 0) return undefined;
+  return sha256Hex(parts.join("|")).slice(0, 16);
+}
+
+function isAuthorized(req: IncomingMessage, sessions: Map<string, number>, bootstrapToken: string): boolean {
+  if (hasValidSessionCookie(req, sessions)) {
+    return true;
   }
   const authorization = req.headers.authorization;
   const headerValue = Array.isArray(authorization) ? authorization[0] : authorization;

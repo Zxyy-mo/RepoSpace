@@ -435,7 +435,8 @@ export class RelayConnector extends DurableObject<Env> {
   }
 
   private allowedCorsOrigin(requestOrigin: string | null): string | null {
-    if (requestOrigin === "https://gemini.google.com") return requestOrigin;
+    if (requestOrigin === "https://gemini.google.com" || requestOrigin === "https://chatgpt.com" ||
+        requestOrigin === "https://claude.ai" || requestOrigin === "https://app.devin.ai") return requestOrigin;
     const configured = this.env.RELAY_OAUTH_ALLOWED_ORIGINS?.split(",").map((origin) => origin.trim()) ?? [];
     return requestOrigin && configured.includes(requestOrigin) ? requestOrigin : null;
   }

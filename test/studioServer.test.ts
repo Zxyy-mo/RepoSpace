@@ -30,6 +30,12 @@ import {
   startStudioServer,
   type RunningStudioServer
 } from "../src/studio/studioServer.js";
+import {
+  readStudioInstanceState,
+  requestLiveStudioShutdown,
+  requestLiveStudioTicket,
+  studioInstanceStatePath
+} from "../src/studio/instanceState.js";
 import { auditHint, canCopyValue, currentExport } from "../studio/src/lib/connection.js";
 import { CLIENT_PRESETS, maskSnippetsSynchronously, presetFormPatch } from "../studio/src/lib/presets.js";
 import { privateFixture } from "./helpers.js";
@@ -78,7 +84,7 @@ describe("Local Setup Studio server & security boundaries", () => {
       tunnel: "none", host: "127.0.0.1", safetyMode: "read-only-strict"
     });
     expect(presetFormPatch("chatgpt", "local-cli")).toMatchObject({ tunnel: "none" });
-    expect(presetFormPatch("local-cli", "chatgpt")).toMatchObject({ tunnel: "worker-relay" });
+    expect(presetFormPatch("local-cli", "public")).toMatchObject({ tunnel: "worker-relay", relayAuthMode: "oauth" });
     const project = await registry.add({ projectRoot, clientPreset: "local-cli" }, 8766);
     expect(project).toMatchObject({ tunnel: "none", safetyMode: "read-only-strict" });
     await registry.update(project.id, { clientPreset: "gemini-devmode" }, 8766);
@@ -87,6 +93,26 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(remote.tunnel).toBe("worker-relay");
     expect((await registry.upsertByRoot({ projectRoot, clientPreset: "local-cli" }, 8766)).tunnel).toBe("none");
     expect((await registry.upsertByRoot({ projectRoot: await makeTempDir("local-cli-new-"), clientPreset: "local-cli" }, 8766)).tunnel).toBe("none");
+  });
+
+  it("keeps Public MCP opt-in, read-only by default, and bound to Worker Relay OAuth", async () => {
+    const registry = new StudioProjectRegistry(path.join(await makeTempDir("public-reg-"), "projects.json"));
+    const projectRoot = await makeTempDir("public-mcp-");
+    const expected = { clientPreset: "public", tunnel: "worker-relay", relayAuthMode: "oauth", safetyMode: "read-only-strict" };
+    expect(applyPresetDefaults({ clientPreset: "public" })).toMatchObject({
+      ...expected, host: "127.0.0.1", allowExec: false, toolProfile: "full"
+    });
+    const project = await registry.add({ projectRoot, clientPreset: "public" }, 8766);
+    expect(project).toMatchObject(expected);
+    expect(project.allowedOrigins).toEqual(expect.arrayContaining([
+      "https://claude.ai", "https://app.devin.ai", "https://gemini.google.com", "https://chatgpt.com"
+    ]));
+    await expect(registry.update(project.id, { tunnel: "cloudflare" }, 8766)).rejects.toThrow("Public MCP requires");
+    await expect(registry.upsertByRoot({ projectRoot, relayAuthMode: "bearer" }, 8766)).rejects.toThrow("Public MCP requires");
+    expect(await registry.findById(project.id)).toMatchObject(expected);
+    expect(await registry.update(project.id, { clientPreset: "chatgpt" }, 8766)).toMatchObject({ relayAuthMode: "bearer" });
+    expect(await registry.upsertByRoot({ projectRoot, clientPreset: "public" }, 8766)).toMatchObject(expected);
+    expect(await registry.update(project.id, { clientPreset: "local-cli" }, 8766)).toMatchObject({ tunnel: "none" });
   });
 
   it("generates client-specific local HTTP configs without storing a secret in them", async () => {
@@ -150,7 +176,7 @@ describe("Local Setup Studio server & security boundaries", () => {
 
   it("resets the Studio form's preset-controlled settings only when the preset changes", () => {
     expect(presetFormPatch("gemini-superassistant", "gemini-superassistant")).toBeUndefined();
-    expect(presetFormPatch("gemini-superassistant", "gemini-devmode")).toMatchObject({
+    expect(presetFormPatch("gemini-superassistant", "public")).toMatchObject({
       toolProfile: "full",
       toolResultMode: "text-and-structured",
       sessionMode: "auto",
@@ -396,7 +422,7 @@ describe("Local Setup Studio server & security boundaries", () => {
       snippets: { superAssistantStdioConfig: string; superAssistantHttpConfig: string };
     };
     expect(started.status.running).toBe(true);
-    expect(started.status).toMatchObject({ configSummary: { auditEnabled: false } });
+    expect(started.status).toMatchObject({ configSummary: { auditEnabled: false }, toolCallCount: 0 });
     expect(started.snippets).not.toHaveProperty("superAssistantProxyCommand");
     expect(started.status.token).toBeTruthy();
     expect(started.status.toolNames).toHaveLength(6);
@@ -433,6 +459,14 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(mcpResp.status).toBe(200);
     const rawMcpText = await mcpResp.text();
     expect(rawMcpText).toContain("# Demo Project");
+    // Live feedback must work without enabling strict mode audit logging.
+    await vi.waitFor(async () => {
+      const response = await fetch(`${studio!.url}/api/projects`, { headers: authHeaders });
+      expect(await response.json()).toMatchObject({ projects: [{
+        status: { toolCallCount: 1, configSummary: { auditEnabled: false } },
+        auditSummary: { total: 0 }
+      }] });
+    });
 
     // Export SuperAssistant config to the managed project state directory
     const exportResp = await fetch(`${studio.url}/api/snippets/export`, {
@@ -876,6 +910,58 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(status.runtimePid).toBe(winner.runtime.pid);
     expect(status.localMcpUrl).toBe(winner.localMcpUrl);
   });
+
+  it("previews OAuth permission changes locally and reports a missing token without changing the pairing", async () => {
+    vi.stubEnv("RELAY_ADMIN_TOKEN", "");
+    vi.stubEnv("RELAY_BASE_URL", "");
+    const projectRoot = await makeTempDir("studio-public-renewal-");
+    const paths = resolveStatePaths({ projectRoot });
+    const dir = await ensureSafeStateDir(projectRoot, paths.stateDir);
+    const relayBaseUrl = "https://relay.example.invalid";
+    const pairing = {
+      connectorId: "demo", relayBaseUrl, pairingSecret: "local-test-secret", authMode: "oauth",
+      authGeneration: "original", authorizedCapabilities: ["read", "sandbox-exec", "handoff"]
+    };
+    await writePrivateFileAtomic(dir, "relay-state.json", JSON.stringify(pairing));
+    studio = await startStudioServer({ port: 0, defaultProjectRoot: projectRoot });
+    const headers = {
+      Authorization: `Bearer ${studio.bootstrapToken}`, "Content-Type": "application/json", "X-Studio-Request": "1"
+    };
+    const inspect = async () => {
+      const response = await fetch(`${studio!.url}/api/environment/inspect`, {
+        method: "POST", headers, body: JSON.stringify({ projectRoot })
+      });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).not.toContain(pairing.pairingSecret);
+      expect(text).not.toContain("secret-from-env");
+      return JSON.parse(text).inspection;
+    };
+    const first = await inspect();
+    expect(first.publicRelayRenewal).toEqual({ "workspace-direct-edit": "capabilities" });
+    expect(first.relayAdminTokenOrigin).toBeUndefined();
+    const direct = { ...pairing, authorizedCapabilities: ["read", "sandbox-exec", "direct-edit"] };
+    await writePrivateFileAtomic(dir, "relay-state.json", JSON.stringify(direct));
+    expect((await inspect()).publicRelayRenewal).toEqual({ "sandbox-plus-handoff": "capabilities" });
+    const response = await fetch(`${studio.url}/api/bridge/start`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectRoot, port: await allocateFreePort(), clientPreset: "public", tunnel: "worker-relay",
+        relayBaseUrl, approveRelayBaseUrl: true, safetyMode: "sandbox-plus-handoff"
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      code: "RELAY_ADMIN_TOKEN_REQUIRED", error: expect.stringContaining("管理令牌")
+    });
+    expect(JSON.parse(await fs.readFile(paths.relayStatePath, "utf8"))).toEqual(direct);
+    vi.stubEnv("RELAY_ADMIN_TOKEN", "secret-from-env");
+    vi.stubEnv("RELAY_BASE_URL", relayBaseUrl + "/");
+    await writePrivateFileAtomic(dir, "relay-state.json", JSON.stringify({ ...pairing, authGeneration: undefined }));
+    const legacy = await inspect();
+    expect(legacy.relayAdminTokenOrigin).toBe(relayBaseUrl);
+    expect(legacy.publicRelayRenewal["read-only-strict"]).toBe("authorization");
+  }, 30_000);
 
   it("refuses to send inherited RELAY_ADMIN_TOKEN to an unapproved relay URL from Studio", async () => {
     const projectDir = await makeTempDir("studio-relay-exfil-guard-");
@@ -1596,13 +1682,11 @@ describe("Local Setup Studio server & security boundaries", () => {
         headers,
         body: JSON.stringify({
           projectRoot: projectDir,
-          clientPreset: "gemini-devmode",
+          clientPreset: "public",
           safetyMode: "read-only-strict",
-          tunnel: "worker-relay",
           port: bridgePort,
           relayBaseUrl: fakeRelayUrl,
           relayConnectorId: "gemini-proj",
-          relayAuthMode: "oauth",
           relayAdminToken: "test-relay-admin-secret",
           approveRelayBaseUrl: true
         })
@@ -1663,6 +1747,18 @@ describe("Local Setup Studio server & security boundaries", () => {
       expect(exportReject.status).toBe(400);
 
       // Verify Studio Relay OAuth admin endpoints
+      for (const callback of ["http://client.example/callback", "https://*.example/cb", "https://user@client.example/cb",
+        "https://client.example/cb#fragment", "https:client.example/cb"]) {
+        const invalid = await fetch(`${studio.url}/api/relay/oauth/static-client`, {
+          method: "POST", headers,
+          body: JSON.stringify({
+            projectRoot: projectDir, relayBaseUrl: fakeRelayUrl, approveRelayBaseUrl: true,
+            relayAdminToken: "test-relay-admin-secret", redirectUris: [callback]
+          })
+        });
+        expect(invalid.status).toBe(400);
+      }
+      expect(adminRequests.some(call => call.url.endsWith("/oauth-client"))).toBe(false);
       const createClientResp = await fetch(`${studio.url}/api/relay/oauth/static-client`, {
         method: "POST",
         headers,
@@ -1671,10 +1767,14 @@ describe("Local Setup Studio server & security boundaries", () => {
           relayBaseUrl: fakeRelayUrl,
           relayAdminToken: "test-relay-admin-secret",
           approveRelayBaseUrl: true,
-          clientName: "Gemini Manual"
+          clientName: "Manual MCP",
+          redirectUris: ["https://client.example/callback"]
         })
       });
       expect(createClientResp.status).toBe(201);
+      expect(adminRequests.find(call => call.url.endsWith("/oauth-client"))?.body).toMatchObject({
+        redirectUris: ["https://client.example/callback"]
+      });
       const createClientJson = (await createClientResp.json()) as {
         client: { clientId: string; clientSecret: string };
       };
@@ -1893,6 +1993,142 @@ describe("Local Setup Studio server & security boundaries", () => {
     } finally {
       await new Promise<void>((resolve) => rejectingRelay.close(() => resolve()));
     }
+  });
+
+  it("handles browser /auth navigation cleanly without weakening JSON API security or lockout", async () => {
+    const projectDir = await makeTempDir("studio-auth-browser-");
+    studio = await startStudioServer({ port: 0, defaultProjectRoot: projectDir });
+
+    // Valid browser ticket exchanges for HttpOnly cookie and redirects to /
+    const firstAuth = await fetch(studio.authUrl, {
+      redirect: "manual",
+      headers: { Accept: "text/html,application/xhtml+xml" }
+    });
+    expect(firstAuth.status).toBe(302);
+    expect(firstAuth.headers.get("location")).toBe("/");
+    const cookiePair = (firstAuth.headers.get("set-cookie") ?? "").split(";")[0];
+    expect(cookiePair).toContain("repospace_studio_session=");
+
+    // Already-authenticated browser hitting an expired/used /auth link redirects cleanly to /
+    // without issuing a new cookie or counting against the login lockout.
+    for (let i = 0; i < 6; i += 1) {
+      const alreadyAuthed = await fetch(studio.authUrl, {
+        redirect: "manual",
+        headers: { Cookie: cookiePair, Accept: "text/html" }
+      });
+      expect(alreadyAuthed.status).toBe(302);
+      expect(alreadyAuthed.headers.get("location")).toBe("/");
+      expect(alreadyAuthed.headers.get("set-cookie")).toBeNull();
+    }
+
+    // Unauthenticated browser hitting expired /auth link redirects 303 -> /?auth=expired
+    const expiredBrowser = await fetch(studio.authUrl, {
+      redirect: "manual",
+      headers: { Accept: "text/html,application/xhtml+xml" }
+    });
+    expect(expiredBrowser.status).toBe(303);
+    expect(expiredBrowser.headers.get("location")).toBe("/?auth=expired");
+    expect(expiredBrowser.headers.get("set-cookie")).toBeNull();
+
+    // Non-HTML fetch still gets exact 403 JSON; trigger remaining 4 attempts to lock
+    for (let i = 0; i < 4; i += 1) {
+      const apiRejected = await fetch(`${studio.url}/auth?ticket=wrong-${i}`, { redirect: "manual" });
+      expect(apiRejected.status).toBe(403);
+    }
+
+    // Once locked, browser navigation gets 303 -> /?auth=locked&retryAfter=... while fetch gets 429 JSON
+    const lockedBrowser = await fetch(`${studio.url}/auth?ticket=still-wrong`, {
+      redirect: "manual",
+      headers: { Accept: "text/html" }
+    });
+    expect(lockedBrowser.status).toBe(303);
+    expect(lockedBrowser.headers.get("location")).toMatch(/^\/\?auth=locked&retryAfter=\d+$/);
+    expect(lockedBrowser.headers.get("retry-after")).toBeTruthy();
+
+    const lockedApi = await fetch(`${studio.url}/auth?ticket=still-wrong`, { redirect: "manual" });
+    expect(lockedApi.status).toBe(429);
+  });
+
+  it("enforces CLI-only guards and private state lifecycle for idempotent reopen and shutdown", async () => {
+    const stateDir = await makeTempDir("studio-instance-state-");
+    let shutdownHookFired = false;
+    studio = await startStudioServer({
+      port: 0,
+      instanceStateDir: stateDir,
+      buildFingerprint: "fp-test-v1",
+      onShutdownRequested: () => {
+        shutdownHookFired = true;
+      }
+    });
+
+    const stateFile = studioInstanceStatePath(studio.port, stateDir);
+    const rawStateText = await fs.readFile(stateFile, "utf8");
+    expect(rawStateText).not.toContain(studio.bootstrapToken);
+
+    const saved = await readStudioInstanceState(studio.port, stateDir);
+    expect(saved).toMatchObject({
+      version: 1,
+      port: studio.port,
+      url: studio.url,
+      instanceId: studio.instanceId,
+      reopenSecret: studio.reopenSecret,
+      buildFingerprint: "fp-test-v1"
+    });
+
+    // Reject browser-supplied headers even when secret and instanceId are valid
+    for (const badHeaders of [
+      { Origin: studio.url },
+      { Referer: `${studio.url}/` },
+      { "Sec-Fetch-Site": "same-origin" },
+      { Cookie: "repospace_studio_session=fake" }
+    ] as Array<Record<string, string>>) {
+      const resp = await fetch(`${studio.url}/api/session/ticket`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Studio-Request": "1",
+          "X-Studio-Reopen-Secret": studio.reopenSecret!,
+          ...badHeaders
+        },
+        body: JSON.stringify({ instanceId: studio.instanceId })
+      });
+      expect(resp.status).toBe(403);
+    }
+
+    // bootstrapToken must NOT work on CLI reopen endpoint
+    const wrongSecret = await fetch(`${studio.url}/api/session/ticket`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Request": "1",
+        "X-Studio-Reopen-Secret": studio.bootstrapToken
+      },
+      body: JSON.stringify({ instanceId: studio.instanceId })
+    });
+    expect(wrongSecret.status).toBe(403);
+
+    // Valid local CLI ticket mint succeeds and returns a fresh single-use authUrl
+    const attached = await requestLiveStudioTicket(saved!, { mintTicket: true });
+    expect(attached).toMatchObject({
+      port: studio.port,
+      url: studio.url,
+      buildFingerprint: "fp-test-v1"
+    });
+    expect(attached?.authUrl).toContain("/auth?ticket=");
+    expect(attached?.authUrl).not.toBe(studio.authUrl);
+
+    const redeemed = await fetch(attached!.authUrl!, { redirect: "manual" });
+    expect(redeemed.status).toBe(302);
+    expect(redeemed.headers.get("location")).toBe("/");
+    expect((await fetch(attached!.authUrl!, { redirect: "manual" })).status).toBe(403);
+
+    // Graceful CLI shutdown triggers hook and deletes private studio-<port>.json
+    expect(await requestLiveStudioShutdown(saved!)).toBe(true);
+    await vi.waitFor(async () => {
+      expect(shutdownHookFired).toBe(true);
+      expect(await readStudioInstanceState(studio!.port, stateDir)).toBeUndefined();
+    });
+    studio = undefined;
   });
 });
 

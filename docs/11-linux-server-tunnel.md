@@ -9,6 +9,20 @@ This keeps the public tunnel, Docker sandbox, and MCP runtime on a disposable
 server-side workspace. The local computer does not need to run `cloudflared` or
 accept inbound traffic.
 
+> **Studio vs. Advanced CLI scope**: Studio's graphical onboarding focuses on
+> three standard modes: **Local** (loopback `127.0.0.1`), **Public** (self-hosted
+> Cloudflare Worker Relay + OAuth 2.1), and **Extension** (local proxy for
+> MCP-SuperAssistant). Advanced transports documented in this guide —
+> **Cloudflare Quick Tunnel (`--tunnel cloudflare`)**, **external reverse proxies
+> (`--tunnel external --public-base-url`)**, and **remote static Bearer Worker
+> Relay (`--tunnel worker-relay --relay-auth-mode bearer`)** — remain fully
+> supported via the **CLI** (`repospace bridge start` / `npm run --silent bridge -- start`).
+> When started under the user's default state directory, these CLI projects
+> automatically appear in Studio (marked `CLI`, read-only config) for status
+> inspection, endpoint copy, audit/approvals, stop/remove, or explicit conversion
+> to Studio's three modes. Pass `--state-dir` or set `REPOSPACE_STATE_DIR` to
+> keep headless/server instances isolated from Studio's registry.
+
 ## Recommended topology
 
 ```text
@@ -78,18 +92,19 @@ Confirm it is on PATH:
 cloudflared --version
 ```
 
-Start the bridge:
+Start the bridge (add `--show-token` only in a private interactive terminal when you need the plaintext Bearer token; by default `start`/`status`/`rotate` redact `token: "REDACTED"`):
 
 ```bash
 npm run --silent bridge -- start \
   --project-root "$HOME/mcp-workspaces/project" \
-  --tunnel cloudflare
+  --tunnel cloudflare \
+  --show-token
 ```
 
 The command prints JSON containing:
 
 - `publicMcpUrl`: the URL to configure in ChatGPT.
-- `token`: the bearer token to configure in ChatGPT.
+- `token`: the bearer token to configure in ChatGPT (printed in plaintext only when `--show-token` is passed).
 - `localMcpUrl`: the local server URL, normally `http://127.0.0.1:8765/mcp`.
 - `runtime.pid`: runtime process id.
 - `tunnel.pid`: cloudflared process id.
@@ -122,13 +137,14 @@ If you manage the tunnel outside this runtime, point it at:
 http://127.0.0.1:8765/mcp
 ```
 
-Then start the runtime and record your external base URL:
+Then start the runtime and record your external base URL (add `--show-token` in a private terminal if you need to copy the plaintext Bearer token):
 
 ```bash
 npm run --silent bridge -- start \
   --project-root "$HOME/mcp-workspaces/project" \
   --tunnel external \
-  --public-base-url https://your-public-host.example.com
+  --public-base-url https://your-public-host.example.com \
+  --show-token
 ```
 
 The bridge reports:
@@ -257,7 +273,7 @@ cloudflared.err.log
 audit.log
 ```
 
-The `REPOSPACE_STATE_DIR` environment variable overrides the default service state root. The strict read-only profile disables audit logging and the audit tail tool.
+The `REPOSPACE_STATE_DIR` environment variable (or `--state-dir <path>`) overrides the default service state root and isolates the bridge from Studio's automatic project discovery (`~/.repospace/studio-projects.json`). Projects started under the default state directory automatically appear in Studio as read-only `CLI` items (without overwriting any existing Studio project's saved configuration for the same directory). The strict read-only profile disables audit logging and the audit tail tool.
 
 ## Cleanup
 

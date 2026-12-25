@@ -11,16 +11,20 @@ repospace [studio] [options]
   --project-root <dir>           Register a project explicitly (default: no project added)
   --no-open                      Do not open the browser
   --no-secrets                   Hide the sign-in URL and access token from stdout
+  --restart                      Restart a running Studio instance (project bridges stay active)
+  --stop                         Stop a running Studio instance and exit
+  --new-instance                 Start a separate Studio instance instead of reopening an existing one
   --env-file <path>              Private environment file (default ~/.repospace/studio.env)
   -h, --help                     Show help
 
 repospace doctor [--json]        Read-only runtime checks
+repospace relay deploy [options] Deploy or update your Cloudflare Worker Relay
 repospace --version, -v          Show version
 
 ${bridgeHelp}
 
 Use "npx -- repospace studio --env-file <path>" so Node leaves the file to RepoSpace for permission checks.
-Worker Relay deployment requires the source repository and its relay:deploy script.`;
+Run "repospace relay deploy --help" for Worker Relay options.`;
 
 async function loadEnv(file) {
   try {
@@ -44,6 +48,14 @@ async function main(args) {
     return doctor(rest.length === 1);
   }
   const studioArgs = command === "studio" ? rest : args;
+  if (command === "relay") {
+    if (rest[0] !== "deploy" && !["-h", "--help"].includes(rest[0])) {
+      throw new Error("Usage: repospace relay deploy [options]");
+    }
+    const { main: deploy } = await import("../scripts/deploy_relay.mjs");
+    process.exitCode = await deploy(rest[0] === "deploy" ? rest.slice(1) : ["--help"]);
+    return;
+  }
   if (studioArgs.length === 1 && ["-h", "--help"].includes(studioArgs[0])) {
     console.log(help);
     return;

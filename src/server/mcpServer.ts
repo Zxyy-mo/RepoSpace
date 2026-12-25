@@ -366,6 +366,14 @@ export function registerSecureTools(server: McpServer, input: RuntimeConfig, pro
   const edits = providedEdits ?? (config.safetyMode === "workspace-direct-edit" ? new WorkspaceEditService(config.workspace.root, config.workspace.directEditIdentity) : undefined);
   const invokeTool = (tool: string, call: () => Promise<unknown>) => safeToolCall(tool, () => {
     edits?.assertOpen();
+    // The parent can disappear at any time. Activity feedback must never affect a tool result.
+    if (process.connected && process.send && process.env.REPOSPACE_STUDIO_ACTIVITY === "1") {
+      try {
+        process.send("mcp-tool-call", () => {});
+      } catch {
+        // Studio closed during dispatch. The HTTP runtime continues independently.
+      }
+    }
     return call();
   }, toolOptions);
 

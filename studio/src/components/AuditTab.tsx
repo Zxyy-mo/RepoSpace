@@ -1,10 +1,12 @@
 import * as React from "react";
-import { ArrowUp, ChevronDown, ChevronUp, RefreshCw, Search, X } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronUp, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import type { AuditLogEntry, AuditStats } from "@/lib/api";
 import { formatBytes } from "@/lib/presets";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "./Brand";
 import { CopyButton } from "./CopyButton";
 import {
+  Alert,
   Button,
   Input,
   SegmentedControl,
@@ -80,9 +82,32 @@ export function AuditTab({
   const [pendingNewCount, setPendingNewCount] = React.useState(0);
   const isWideLayout = useMediaQuery(WIDE_LAYOUT_QUERY);
   const listScrollRef = React.useRef<HTMLDivElement>(null);
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef(new Map<string, HTMLTableRowElement>());
   const knownKeysRef = React.useRef<Set<string> | null>(null);
   const sheetTitleId = React.useId();
+
+  // Press "/" anywhere outside editable controls or open modals to focus audit search.
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const uniqueTools = React.useMemo(() => {
     const set = new Set<string>();
@@ -115,6 +140,8 @@ export function AuditTab({
       return haystack.includes(needle);
     });
   }, [keyedEntries, actionFilter, toolFilter, query]);
+
+  const hasActiveFilters = actionFilter !== "all" || toolFilter !== "all" || Boolean(query.trim());
 
   const selectedIndex = React.useMemo(() => {
     if (filtered.length === 0) return -1;
@@ -178,6 +205,12 @@ export function AuditTab({
       label: <FilterLabel text="拦截" count={computedStats.denied} danger={computedStats.denied > 0} />
     }
   ];
+
+  function clearFilters() {
+    setActionFilter("all");
+    setToolFilter("all");
+    setQuery("");
+  }
 
   function revealRow(key: string, moveFocus: boolean) {
     const row = rowRefs.current.get(key);
@@ -251,89 +284,139 @@ export function AuditTab({
 
   return (
     <div className="flex flex-col lg:min-h-0 lg:flex-1">
-      {/* Filter & Live Controls Toolbar */}
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2 lg:h-11 lg:flex-nowrap lg:py-0">
-        <SegmentedControl
-          ariaLabel="按决策筛选"
-          value={actionFilter}
-          onChange={setActionFilter}
-          options={actionFilterOptions}
-        />
-        <span
-          className="hidden whitespace-nowrap font-mono text-[11px] tabular-nums text-muted-foreground sm:inline lg:hidden xl:inline"
-          title="平均耗时"
-        >
-          均 {computedStats.avgDurationMs !== undefined ? `${computedStats.avgDurationMs}ms` : "—"}
-        </span>
-
-        <div className="relative min-w-[140px] flex-1 lg:max-w-sm">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
+      {/* Clean 2-Zone Filter & Live Controls Toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-border bg-card/45 px-4 py-2.5 lg:px-7">
+        {/* Zone 1: Decision filter & latency metric */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <SegmentedControl
+            ariaLabel="按决策筛选"
+            value={actionFilter}
+            onChange={setActionFilter}
+            options={actionFilterOptions}
           />
-          <Input
-            id="audit-search"
-            name="auditSearch"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索路径、正则、工具名或拦截原因..."
-            className="h-7 pl-8 text-xs"
-            aria-label="搜索审计日志"
-          />
+          <span
+            className="hidden whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground sm:inline lg:hidden xl:inline"
+            title="平均耗时"
+          >
+            均 {computedStats.avgDurationMs !== undefined ? `${computedStats.avgDurationMs}ms` : "—"}
+          </span>
         </div>
 
-        <Select
-          id="audit-tool-filter"
-          name="auditToolFilter"
-          aria-label="按工具筛选"
-          controlSize="sm"
-          wrapperClassName="w-auto max-w-40"
-          value={toolFilter}
-          onChange={(e) => setToolFilter(e.target.value)}
-        >
-          <option value="all">全部工具</option>
-          {uniqueTools.map((tool) => (
-            <option key={tool} value={tool}>
-              {tool}
-            </option>
-          ))}
-        </Select>
+        {/* Zone 2: Search, tool select & live controls */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+          <div className="relative min-w-[160px] flex-1 sm:max-w-xs">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              ref={searchInputRef}
+              id="audit-search"
+              name="auditSearch"
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (query) {
+                    e.preventDefault();
+                    setQuery("");
+                  } else {
+                    e.currentTarget.blur();
+                  }
+                }
+              }}
+              placeholder="搜索路径、工具或拦截原因…"
+              className="pl-8 pr-8"
+              controlSize="sm"
+              aria-label="搜索审计日志"
+            />
+            {query ? (
+              <button
+                type="button"
+                aria-label="清空搜索"
+                onClick={() => setQuery("")}
+                className="touch-target absolute right-1.5 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground sm:inline-block"
+              >
+                /
+              </kbd>
+            )}
+          </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2"
-            aria-pressed={livePolling}
-            title={livePolling ? "关闭 2 秒实时轮询" : "开启 2 秒实时轮询"}
-            onClick={onTogglePolling}
+          <Select
+            id="audit-tool-filter"
+            name="auditToolFilter"
+            aria-label="按工具筛选"
+            controlSize="sm"
+            wrapperClassName="w-auto max-w-44"
+            value={toolFilter}
+            onChange={(e) => setToolFilter(e.target.value)}
           >
-            <StatusDot tone={livePolling ? "success" : "neutral"} className={livePolling ? "animate-pulse" : undefined} />
-            {livePolling ? "实时 · 2s" : "实时轮询"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="刷新审计记录"
-            title="刷新"
-            onClick={onRefresh}
-            disabled={loading}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
-          </Button>
+            <option value="all">全部工具</option>
+            {uniqueTools.map((tool) => (
+              <option key={tool} value={tool}>
+                {tool}
+              </option>
+            ))}
+          </Select>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant={livePolling ? "secondary" : "ghost"}
+              size="sm"
+              className="px-2.5"
+              aria-pressed={livePolling}
+              title={livePolling ? "关闭 2 秒实时轮询" : "开启 2 秒实时轮询"}
+              onClick={onTogglePolling}
+            >
+              <StatusDot
+                tone={livePolling ? "success" : "neutral"}
+                pulse={livePolling}
+                className={livePolling ? "animate-pulse" : undefined}
+              />
+              <span className="tabular-nums">{livePolling ? "实时 · 2s" : "实时轮询"}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="刷新审计记录"
+              title="刷新"
+              onClick={onRefresh}
+              disabled={loading}
+            >
+              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* Master-Detail Split */}
       {filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center px-6 py-16 text-center lg:flex-1">
-          <p className="text-sm font-medium text-foreground">暂无匹配的审计记录</p>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-            {entries.length === 0
-              ? "项目启用审计后，MCP 工具调用的放行与拦截明细会保存在本机服务目录并显示在此处。"
-              : "尝试清空搜索词或切换上方筛选条件。"}
-          </p>
+        <div className="scroll-area flex-1 overflow-y-auto">
+          <div className="studio-width studio-page">
+            <EmptyState
+              icon={ShieldCheck}
+              title={entries.length ? "暂无匹配的审计记录" : "暂无审计记录"}
+              action={
+                entries.length > 0 && hasActiveFilters ? (
+                  <Button variant="outline" size="sm" onClick={clearFilters}>
+                    清空筛选
+                  </Button>
+                ) : undefined
+              }
+            >
+              {entries.length === 0
+                ? "项目启用审计后，MCP 工具调用的放行与拦截明细会保存在本机服务目录并显示在此处。"
+                : "尝试清空搜索词或重置上方筛选条件。"}
+            </EmptyState>
+          </div>
         </div>
       ) : (
         <div className="lg:flex lg:min-h-0 lg:flex-1 lg:flex-col xl:grid xl:grid-cols-[minmax(0,1fr)_clamp(360px,34%,460px)] xl:grid-rows-[minmax(0,1fr)]">
@@ -343,9 +426,9 @@ export function AuditTab({
               <button
                 type="button"
                 onClick={jumpToNewest}
-                className="absolute left-1/2 top-10 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-elevated px-3 py-1 text-[11px] font-medium text-foreground shadow-md transition-colors hover:bg-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="absolute left-1/2 top-10 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full border border-brand-border bg-surface-elevated px-3 py-1 text-xs font-medium text-foreground shadow-md transition-colors hover:bg-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ArrowUp className="size-3" aria-hidden="true" />
+                <ArrowUp className="size-3 text-brand" aria-hidden="true" />
                 {pendingNewCount} 条新记录
               </button>
             )}
@@ -356,14 +439,14 @@ export function AuditTab({
             >
               <table aria-label="安全审计调用明细表" className="table-fixed text-xs">
                 <colgroup>
-                  <col className="w-[76px]" />
+                  <col className="w-24" />
                   <col className="w-16" />
-                  <col className="w-[clamp(120px,24%,184px)]" />
+                  <col className="w-[clamp(124px,24%,188px)]" />
                   <col />
-                  <col className="w-[72px]" />
+                  <col className="w-[74px]" />
                 </colgroup>
                 <thead>
-                  <tr className="text-left text-[11px] text-muted-foreground [&>th]:h-8 [&>th]:border-b [&>th]:border-border [&>th]:font-medium">
+                  <tr className="text-left text-xs text-muted-foreground [&>th]:h-8 [&>th]:border-b [&>th]:border-border [&>th]:font-medium">
                     <th scope="col" className="pl-4 pr-1.5">
                       时间
                     </th>
@@ -401,14 +484,16 @@ export function AuditTab({
                         }}
                         onKeyDown={(event) => handleRowKeyDown(event, index)}
                         className={cn(
-                          "h-8 scroll-mt-8 cursor-pointer transition-colors [&>td]:border-b [&>td]:border-border",
+                          "h-9 scroll-mt-9 cursor-pointer transition-colors [&>td]:border-b [&>td]:border-border",
                           "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                          isSelected ? "bg-selected" : "hover:bg-hover"
+                          isSelected
+                            ? "bg-selected shadow-[inset_3px_0_0_var(--brand)]"
+                            : "[@media(hover:hover)]:hover:bg-hover"
                         )}
                       >
                         <td
                           data-col="time"
-                          className="truncate pl-4 pr-1.5 font-mono text-[11px] tabular-nums text-muted-foreground"
+                          className="whitespace-nowrap pl-4 pr-2 font-mono text-xs tabular-nums text-muted-foreground"
                         >
                           <time dateTime={entry.timestamp}>{formatShortTime(entry.timestamp)}</time>
                         </td>
@@ -423,7 +508,11 @@ export function AuditTab({
                             {isAllowed ? "允许" : "拦截"}
                           </span>
                         </td>
-                        <td data-col="tool" className="truncate px-2 font-mono font-medium text-foreground" title={entry.tool}>
+                        <td
+                          data-col="tool"
+                          className="truncate px-2 font-mono font-medium text-foreground"
+                          title={entry.tool}
+                        >
                           {entry.tool}
                         </td>
                         <td data-col="summary" className="truncate px-2 text-muted-foreground" title={summary}>
@@ -431,7 +520,7 @@ export function AuditTab({
                         </td>
                         <td
                           data-col="duration"
-                          className="truncate pl-2 pr-4 text-right font-mono text-[11px] tabular-nums text-muted-foreground"
+                          className="truncate pl-2 pr-4 text-right font-mono text-xs tabular-nums text-muted-foreground"
                         >
                           {entry.durationMs !== undefined ? `${entry.durationMs}ms` : "—"}
                         </td>
@@ -475,7 +564,7 @@ function FilterLabel({ text, count, danger = false }: { text: string; count: num
   return (
     <>
       {text}
-      <span className={cn("font-mono text-[11px] tabular-nums", danger ? "text-status-danger" : "text-muted-foreground")}>
+      <span className={cn("font-mono text-xs tabular-nums", danger ? "text-status-danger" : "text-muted-foreground")}>
         {count}
       </span>
     </>
@@ -562,14 +651,18 @@ function AuditDetailPanel({
       <div className="shrink-0 space-y-2 border-b border-border px-4 py-2.5">
         <div className="flex items-center gap-2">
           <StatusDot tone={isAllowed ? "success" : "danger"} />
-          <h2 id={titleId} className="min-w-0 truncate font-mono text-[13px] font-semibold text-foreground" title={entry.tool}>
+          <h2
+            id={titleId}
+            className="min-w-0 truncate font-mono text-sm font-semibold text-foreground"
+            title={entry.tool}
+          >
             {entry.tool}
           </h2>
           <span className={cn("shrink-0 text-xs", isAllowed ? "text-muted-foreground" : "font-medium text-status-danger")}>
             {isAllowed ? "策略允许" : "策略拦截"}
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
-            <span className="relative mr-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+            <span className="relative mr-1 font-mono text-xs tabular-nums text-muted-foreground">
               <span aria-hidden="true">
                 {index + 1}/{total}
               </span>
@@ -608,7 +701,7 @@ function AuditDetailPanel({
           <time
             dateTime={entry.timestamp}
             title={entry.timestamp}
-            className="min-w-0 truncate font-mono text-[11px] tabular-nums text-muted-foreground"
+            className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground"
           >
             {formatFullTime(entry.timestamp)}
           </time>
@@ -621,24 +714,20 @@ function AuditDetailPanel({
         className={cn("scroll-area min-h-0 flex-1 overflow-y-auto", view === "raw" && "bg-code text-code-foreground")}
       >
         {view === "raw" ? (
-          <pre className="min-h-full whitespace-pre-wrap px-4 py-3 font-mono text-[11.5px] leading-5 [overflow-wrap:anywhere]">
+          <pre className="min-h-full whitespace-pre-wrap px-4 py-3 font-mono text-xs leading-5 [overflow-wrap:anywhere]">
             <code>{formattedJson}</code>
           </pre>
         ) : (
           <div className="space-y-5 px-4 py-4 text-xs">
             {reason && (
-              <div
-                role="note"
-                className="rounded-r-sm border-l-2 border-status-danger py-2 pl-3 pr-2"
-                style={{ backgroundColor: "var(--badge-danger-bg)" }}
-              >
-                <div className="mb-0.5 text-[11px] font-medium text-status-danger">策略拦截原因</div>
-                <div className="font-mono text-[11.5px] leading-[18px] text-foreground [overflow-wrap:anywhere]">{reason}</div>
-              </div>
+              <Alert variant="destructive" role="note" className="space-y-1">
+                <div className="text-xs font-semibold">策略拦截原因</div>
+                <div className="font-mono text-xs leading-[18px] [overflow-wrap:anywhere]">{reason}</div>
+              </Alert>
             )}
 
             {/* Metrics Row */}
-            <dl className="grid grid-cols-3 gap-3">
+            <dl className="grid grid-cols-3 gap-3 rounded-xl border border-border bg-secondary/30 p-3">
               <MetricItem label="耗时" value={entry.durationMs !== undefined ? `${entry.durationMs} ms` : "—"} />
               <MetricItem label="输出大小" value={formatBytes(entry.stdoutBytes)} />
               <MetricItem
@@ -663,7 +752,7 @@ function MetricItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-[11px] text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 truncate font-mono text-[13px] font-semibold tabular-nums text-foreground" title={value}>
+      <dd className="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-foreground" title={value}>
         {value}
       </dd>
     </div>
@@ -681,7 +770,7 @@ function DetailGroup({
 }) {
   return (
     <section className="space-y-1">
-      <h3 className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+      <h3 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
         <span className="shrink-0">{title}</span>
         <span className="h-px flex-1 bg-border" aria-hidden="true" />
       </h3>
@@ -691,7 +780,7 @@ function DetailGroup({
         <dl className="divide-y divide-border">
           {entries.map(([key, value]) => (
             <div key={key} className="grid grid-cols-[112px_minmax(0,1fr)] gap-3 py-1.5">
-              <dt className="truncate font-mono text-[11px] leading-[18px] text-muted-foreground" title={key}>
+              <dt className="truncate font-mono text-xs leading-[18px] text-muted-foreground" title={key}>
                 {key}
               </dt>
               <dd className="min-w-0">
@@ -715,7 +804,7 @@ function ExpandableValue({ text }: { text: string }) {
       <div
         ref={valueRef}
         className={cn(
-          "whitespace-pre-wrap font-mono text-[11px] leading-[18px] text-foreground [overflow-wrap:anywhere]",
+          "whitespace-pre-wrap font-mono text-xs leading-[18px] text-foreground [overflow-wrap:anywhere]",
           !expanded && "line-clamp-3"
         )}
       >
@@ -726,7 +815,7 @@ function ExpandableValue({ text }: { text: string }) {
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="mt-0.5 cursor-pointer rounded text-[11px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="mt-0.5 cursor-pointer rounded text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {expanded ? "收起" : "展开全部"}
         </button>

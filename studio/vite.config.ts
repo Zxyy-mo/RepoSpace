@@ -32,6 +32,22 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    emptyOutDir: true
+    emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react-vendor",
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/
+            },
+            {
+              name: "icons",
+              test: /[\\/]node_modules[\\/]lucide-react[\\/]/
+            }
+          ]
+        }
+      }
+    }
   }
 });

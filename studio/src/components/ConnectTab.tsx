@@ -1,43 +1,59 @@
 import * as React from "react";
 import {
+  ArrowRight,
   Check,
   ChevronDown,
-  Cloud,
   Eye,
   EyeOff,
-  FileOutput,
-  KeyRound,
-  Play,
+  FolderLock,
   RefreshCw,
-  ShieldAlert,
   SlidersHorizontal,
   Terminal,
-  Trash2,
   Wrench
 } from "lucide-react";
-import {
-  createRelayStaticOAuthClientApi,
-  deleteRelayStaticOAuthClientApi,
-  fetchRelayOAuthStatusApi,
-  revokeRelayOAuthGrantApi,
-  type BridgeStatusSnapshot,
-  type ClientSnippetsBundle,
-  type RelayOAuthStatus,
-  type RelayStaticOAuthClientCreated,
-  type StudioProject
+import type {
+  AuditLogEntry,
+  AuditStats,
+  BridgeStatusSnapshot,
+  ClientSnippetsBundle,
+  RelayOAuthStatus,
+  StudioProject
 } from "@/lib/api";
-import { OAUTH_MANAGED_TOKEN_SENTINEL, READ_ONLY_TOOL_SET, UNSTARTED_TOKEN_SENTINEL, normalizeUrlOrigin, tunnelShortLabel } from "@/lib/presets";
+import {
+  OAUTH_MANAGED_TOKEN_SENTINEL,
+  READ_ONLY_TOOL_SET,
+  UNSTARTED_TOKEN_SENTINEL,
+  isHistoricalAdvancedProject,
+  isPublicPreset,
+  normalizeUrlOrigin,
+  safetyShortLabel,
+  tunnelShortLabel
+} from "@/lib/presets";
+import {
+  auditHint,
+  bridgeActivity,
+  cliStartGuidanceCommand,
+  countAuditCallsSinceStart,
+  extraComponentRequirement,
+  firstPromptsForProject,
+  isOAuthRelaySession,
+  publicOAuthStageSummary,
+  safetyBadgeVariant,
+  safetyScopeSummary
+} from "@/lib/connection";
+import { PROVIDER_LABEL, type HandoffController } from "@/lib/handoff";
 import { cn } from "@/lib/utils";
-import { auditHint } from "@/lib/connection";
 import { CopyButton } from "./CopyButton";
-import { Alert, Button, CodeBlock, Input, Label, SegmentedControl, StatusDot, type SegmentedOption } from "./ui";
-
-type SuperAssistantTransport = "http" | "stdio";
-
-const TRANSPORT_OPTIONS: ReadonlyArray<SegmentedOption<SuperAssistantTransport>> = [
-  { value: "http", label: "HTTP（推荐）" },
-  { value: "stdio", label: "stdio" }
-];
+import { ServiceStack } from "./ServiceStack";
+import { WorkerRelayDeployGuide } from "./WorkerRelayDeployGuide";
+import {
+  LocalAndExtensionGuides,
+  type LocalClientId,
+  type SuperAssistantTransport
+} from "./connect/LocalAndExtensionGuides";
+import { OperationalGlances } from "./connect/OperationalGlances";
+import { PublicClientGuides, type PublicClientGuideId } from "./connect/PublicClientGuides";
+import { Alert, Badge, Button, CodeBlock, StatusDot } from "./ui";
 
 function validateHttpEndpoint(raw: string): string | null {
   try {
@@ -55,6 +71,13 @@ function posixShellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+function formatStartedTime(iso?: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString([], { hour12: false });
+}
+
 export function ConnectTab({
   project,
   status,
@@ -68,16 +91,27 @@ export function ConnectTab({
   relayProxyUrl,
   relayConnectorId,
   relayUrlApproved,
+  platform,
+  auditDisabled,
+  auditEntries,
+  auditStats,
+  handoffConfigured,
+  handoff,
   onStart,
+  onStop,
+  serviceAction,
   onToggleSecrets,
   onExportConfig,
-  onGoConfig
+  onGoConfig,
+  onGoApprovals,
+  onGoAudit,
+  onRefreshAudit
 }: {
   project: StudioProject;
   status: BridgeStatusSnapshot | null;
   snippets: ClientSnippetsBundle | null;
   revealSecrets: boolean;
-  busyAction: "start" | "stop" | "rotate" | "export" | null;
+  busyAction: "start" | "stop" | "rotate" | "export" | "save" | "convert" | null;
   exportedInfo: { filePath: string; proxyCommand: string } | null;
   saTransport: SuperAssistantTransport;
   setSaTransport: (transport: SuperAssistantTransport) => void;
@@ -85,34 +119,79 @@ export function ConnectTab({
   relayProxyUrl: string;
   relayConnectorId: string;
   relayUrlApproved: boolean;
+  platform?: string;
+  auditDisabled: boolean;
+  auditEntries: AuditLogEntry[];
+  auditStats?: AuditStats;
+  handoffConfigured: boolean;
+  handoff: HandoffController;
   onStart: () => void;
+  onStop: () => void;
+  serviceAction: "start" | "stop" | "rotate" | null;
   onToggleSecrets: () => void;
   onExportConfig: () => void;
   onGoConfig: () => void;
+  onGoApprovals: () => void;
+  onGoAudit: () => void;
+  onRefreshAudit: () => void;
 }) {
+  const isWindows =
+    platform === "win32" ||
+    (platform === undefined && typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent));
+
   const isRunning = Boolean(status?.running);
+  const isCliProject = project.managedBy === "cli";
+  const isCliOverride = Boolean(project.cliRuntimeOverride && isRunning);
+  const isHistoricalProject = !isCliProject && isHistoricalAdvancedProject(project);
+  const activeManagedBy = isRunning ? (status?.managedBy ?? project.managedBy) : project.managedBy;
   const exposedTools = status?.toolNames ?? [];
-  const activePreset = status?.running ? status.clientPreset ?? project.clientPreset : project.clientPreset;
+  const activePreset = isRunning
+    ? isCliOverride
+      ? (status?.clientPreset ?? "local-cli")
+      : (status?.clientPreset ?? project.clientPreset)
+    : project.clientPreset;
+  const activeSafetyMode = isRunning ? (status?.safetyMode ?? project.safetyMode) : project.safetyMode;
+  const activeTunnel = isRunning
+    ? (status?.tunnelMode ?? (isPublicPreset(activePreset) ? "worker-relay" : project.tunnel))
+    : isPublicPreset(activePreset)
+      ? "worker-relay"
+      : project.tunnel;
+  const activeRelayAuthMode = isRunning
+    ? (status?.relayAuthMode ??
+        status?.configSummary?.relayAuthMode ??
+        (activeTunnel === "worker-relay" ? project.relayAuthMode : undefined))
+    : project.relayAuthMode;
+  const isOAuthRelayMode = isOAuthRelaySession({
+    preset: activePreset,
+    snippetsAuthMode: isRunning ? snippets?.authMode : undefined,
+    statusAuthMode: isRunning ? status?.configSummary?.authMode : undefined,
+    statusRelayAuthMode: isRunning ? status?.relayAuthMode : undefined,
+    projectTunnel: activeTunnel,
+    projectRelayAuthMode: activeRelayAuthMode
+  });
+  const isPublicMode = isPublicPreset(activePreset) && isOAuthRelayMode;
   const isSuperAssistantMode = activePreset === "gemini-superassistant";
-  const isOAuthRelayMode = Boolean(
-    snippets?.authMode === "relay-jwt" ||
-    status?.configSummary?.authMode === "relay-jwt" ||
-    status?.relayAuthMode === "oauth" ||
-    (project.tunnel === "worker-relay" && project.relayAuthMode === "oauth")
-  );
-  const [oauthAdminToken, setOauthAdminToken] = React.useState("");
+  const isLoopbackOnly = activeTunnel === "none" || activeTunnel === "local";
+  const isLocalClient =
+    !isOAuthRelayMode &&
+    !isSuperAssistantMode &&
+    isLoopbackOnly &&
+    (activePreset === "local-cli" || activeManagedBy === "cli");
+  const cannotRestartInStudio = !isRunning && isCliProject && project.cliMeta?.canRestartInStudio === false;
+  const unrestorableFlags = project.cliMeta?.unrestorableFlags ?? [];
+
+  const [localClient, setLocalClient] = React.useState<LocalClientId>("codex");
+  const [publicClientGuide, setPublicClientGuide] = React.useState<PublicClientGuideId>("gemini");
   const [oauthStatus, setOauthStatus] = React.useState<RelayOAuthStatus | null>(null);
-  const [createdStaticClient, setCreatedStaticClient] = React.useState<RelayStaticOAuthClientCreated | null>(null);
-  const [oauthBusy, setOauthBusy] = React.useState<"status" | "create" | "delete" | "revoke" | null>(null);
-  const [oauthError, setOauthError] = React.useState<string | null>(null);
-  const [oauthNotice, setOauthNotice] = React.useState<string | null>(null);
+  const [staticClientPanelOpen, setStaticClientPanelOpen] = React.useState(false);
+
+  const oauthSectionRef = React.useRef<HTMLDetailsElement>(null);
 
   React.useEffect(() => {
-    setOauthAdminToken("");
     setOauthStatus(null);
-    setCreatedStaticClient(null);
-    setOauthError(null);
-    setOauthNotice(null);
+    if (oauthSectionRef.current) oauthSectionRef.current.open = false;
+    setStaticClientPanelOpen(false);
+    setPublicClientGuide("gemini");
   }, [project.id]);
 
   const approvedRelayOrigin = normalizeUrlOrigin(relayBaseUrl);
@@ -129,143 +208,26 @@ export function ConnectTab({
     status?.relayBaseUrl && (!approvedRelayOrigin || statusRelayOrigin !== approvedRelayOrigin)
   );
 
-  async function runOAuthAdminAction<T>(
-    kind: "status" | "create" | "delete" | "revoke",
-    fn: () => Promise<T>
-  ): Promise<T | undefined> {
-    setOauthError(null);
-    setOauthNotice(null);
-    if (!effectiveRelayBaseUrl) {
-      setOauthError("请先在「模式配置」填写合法的纯源站 Cloudflare Worker Base URL（不含路径、查询参数或片段）。");
-      return undefined;
-    }
-    if (!relayUrlApproved) {
-      setOauthError("请先在「模式配置」勾选确认 Cloudflare Worker 源属于你本人。");
-      return undefined;
-    }
-    if (!oauthAdminToken.trim()) {
-      setOauthError("请输入 RELAY_ADMIN_TOKEN（仅本次请求使用，绝不落盘）。");
-      return undefined;
-    }
-    setOauthBusy(kind);
-    try {
-      return await fn();
-    } catch (error) {
-      setOauthError(error instanceof Error ? error.message : "Worker Relay OAuth 操作失败");
-      return undefined;
-    } finally {
-      setOauthBusy(null);
-    }
-  }
-
-  async function handleFetchOAuthStatus() {
-    const res = await runOAuthAdminAction("status", () =>
-      fetchRelayOAuthStatusApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved
-      })
-    );
-    if (res) {
-      setOauthStatus(res.oauthStatus);
-      setOauthNotice(`已同步当前 Connector（${res.oauthStatus.connectorId}）的 OAuth 2.1 状态。`);
-    }
-  }
-
-  async function handleCreateStaticClient() {
-    const res = await runOAuthAdminAction("create", () =>
-      createRelayStaticOAuthClientApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved,
-        clientName: `Gemini (${project.name})`
-      })
-    );
-    if (res) {
-      setCreatedStaticClient(res.client);
-      setOauthNotice("已生成静态 OAuth Client ID 与 Secret（Secret 仅展示这一次，可填入 Gemini 的 Additional settings）。");
-      const refreshed = await fetchRelayOAuthStatusApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved
-      }).catch(() => undefined);
-      if (refreshed) setOauthStatus(refreshed.oauthStatus);
-    }
-  }
-
-  async function handleDeleteStaticClient() {
-    const res = await runOAuthAdminAction("delete", () =>
-      deleteRelayStaticOAuthClientApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved
-      })
-    );
-    if (res) {
-      setCreatedStaticClient(null);
-      setOauthNotice("已删除静态 OAuth Client 并吊销其全部授权会话。");
-      const refreshed = await fetchRelayOAuthStatusApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved
-      }).catch(() => undefined);
-      if (refreshed) setOauthStatus(refreshed.oauthStatus);
-    }
-  }
-
-  async function handleRevokeGrant(grantId?: string) {
-    const res = await runOAuthAdminAction("revoke", () =>
-      revokeRelayOAuthGrantApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved,
-        grantId
-      })
-    );
-    if (res) {
-      setOauthNotice(grantId ? `已立即吊销授权会话 ${grantId}。` : "已立即吊销该项目全部 OAuth 授权会话。");
-      const refreshed = await fetchRelayOAuthStatusApi({
-        projectRoot: project.projectRoot,
-        relayBaseUrl: effectiveRelayBaseUrl,
-        relayProxyUrl: relayProxyUrl.trim() || undefined,
-        relayConnectorId: effectiveConnectorId || undefined,
-        relayAdminToken: oauthAdminToken.trim(),
-        approveRelayBaseUrl: relayUrlApproved
-      }).catch(() => undefined);
-      if (refreshed) setOauthStatus(refreshed.oauthStatus);
-    }
-  }
-
-  const isLocalClient = activePreset === "local-cli" && !isOAuthRelayMode;
-  const loopbackUrl = `http://127.0.0.1:${project.port}/mcp`;
-  const endpointUrl = isLocalClient
-    ? snippets?.localClients?.url ?? loopbackUrl
-    : snippets?.remoteHttpEndpoint ?? loopbackUrl;
+  const activePort = isRunning ? (status?.configSummary?.port ?? project.port) : (project.savedPort ?? project.port);
+  const loopbackUrl = `http://127.0.0.1:${activePort}/mcp`;
+  const publicHttpsEndpoint =
+    status?.publicMcpUrl && /^https:\/\//i.test(status.publicMcpUrl.trim())
+      ? status.publicMcpUrl.trim()
+      : snippets?.remoteHttpEndpoint && /^https:\/\//i.test(snippets.remoteHttpEndpoint.trim())
+        ? snippets.remoteHttpEndpoint.trim()
+        : "";
+  const endpointUrl = isPublicMode
+    ? publicHttpsEndpoint
+    : isLocalClient && isLoopbackOnly
+      ? (snippets?.localClients?.url ?? loopbackUrl)
+      : (snippets?.remoteHttpEndpoint ?? loopbackUrl);
   const safeEndpointUrl = validateHttpEndpoint(endpointUrl);
   const hasGeneratedToken = Boolean(
     !isOAuthRelayMode &&
-    snippets &&
-    snippets.bearerToken &&
-    snippets.bearerToken !== UNSTARTED_TOKEN_SENTINEL &&
-    snippets.bearerToken !== OAUTH_MANAGED_TOKEN_SENTINEL
+      snippets &&
+      snippets.bearerToken &&
+      snippets.bearerToken !== UNSTARTED_TOKEN_SENTINEL &&
+      snippets.bearerToken !== OAUTH_MANAGED_TOKEN_SENTINEL
   );
   const hasUsableCredential = Boolean(hasGeneratedToken && isRunning && revealSecrets);
   const hasRuntimeConfig = Boolean(status?.configPath && !snippets?.stdioWarning);
@@ -273,14 +235,66 @@ export function ConnectTab({
   const isStatefulMode = activeSessionMode === "stateful";
   const canExportHttp = hasGeneratedToken && isRunning;
   const exportDisabled =
-    busyAction !== null || !isRunning || !status?.credentialVersion ||
+    busyAction !== null ||
+    !isRunning ||
+    !status?.credentialVersion ||
     (saTransport === "http" && !canExportHttp) ||
     (saTransport === "stdio" && !hasRuntimeConfig);
+
+  const extraReq = extraComponentRequirement(activePreset, activeTunnel, {
+    managedBy: activeManagedBy,
+    relayAuthMode: activeRelayAuthMode
+  });
+  const firstPrompts = React.useMemo(
+    () => firstPromptsForProject(project.projectRoot, activeSafetyMode),
+    [project.projectRoot, activeSafetyMode]
+  );
+  const startedTime = formatStartedTime(status?.startedAt);
+  const relayUnattached = Boolean(isRunning && status?.tunnelMode === "worker-relay" && status.relayAttached === false);
+
+  // Honest 3-stage signals (never fabricate client connection or confuse OAuth grants with live connection)
+  const stage1State: "done" | "warning" | "idle" = !isRunning ? "idle" : relayUnattached ? "warning" : "done";
+  const stage1Detail = !isRunning
+    ? "等待启动"
+    : relayUnattached
+      ? "Relay 未附着"
+      : isOAuthRelayMode
+        ? `Relay 已附着 :${activePort}`
+        : `监听 :${activePort}`;
+
+  const oauthStage = publicOAuthStageSummary({ isRunning, relayUnattached, oauthStatus });
+  const stage2Label = isOAuthRelayMode ? "OAuth 授权" : "客户端接入";
+  const stage2State: "pending-verified" | "warning" | "idle" = isOAuthRelayMode
+    ? oauthStage.state
+    : !isRunning
+      ? "idle"
+      : isSuperAssistantMode && Boolean(exportedInfo)
+        ? "pending-verified"
+        : "idle";
+  const stage2Detail = isOAuthRelayMode
+    ? oauthStage.detail
+    : !isRunning
+      ? "启动后配置"
+      : isSuperAssistantMode && exportedInfo
+        ? "配置已写入"
+        : "在客户端确认";
+
+  const callsSinceStart = !auditDisabled && isRunning ? countAuditCallsSinceStart(auditEntries, status?.startedAt) : 0;
+  const activity = bridgeActivity(status, project.status, project.auditSummary.latestAt, auditDisabled);
+  const hasCall = (activity?.value ?? 0) > 0 || callsSinceStart > 0;
+  const stage3State = hasCall ? "done" : "idle";
+  const stage3Detail = !isRunning
+    ? "发首问验证"
+    : hasCall
+      ? "已收到调用"
+      : auditDisabled && !activity
+        ? "客户端查看"
+        : "发送首问验证";
 
   const curlTokenValue = hasUsableCredential ? snippets!.bearerToken : "<REPLACE_WITH_BEARER_TOKEN>";
   const authHeaderArg = posixShellQuote(`Authorization: Bearer ${curlTokenValue}`);
   const curlTemplateNotice = !hasUsableCredential
-    ? "# 模板命令：请先启动服务并点击上方「显示明文」获取可用 Bearer Token 后再运行。\n"
+    ? "# 模板命令：请先启动服务并点击「显示明文」获取可用 Bearer Token 后再运行。\n"
     : "";
   const safeDiscoveryUrl = snippets?.oauthProtectedResourceUrl
     ? validateHttpEndpoint(snippets.oauthProtectedResourceUrl)
@@ -290,9 +304,7 @@ export function ConnectTab({
     : isOAuthRelayMode
       ? [
           "# 1) 检查 RFC 9728 受保护资源发现文档（应返回 HTTP 200 与 per-connector issuer）：",
-          ...(safeDiscoveryUrl
-            ? [`curl --globoff -sS ${posixShellQuote(safeDiscoveryUrl)}`, ""]
-            : []),
+          ...(safeDiscoveryUrl ? [`curl --globoff -sS ${posixShellQuote(safeDiscoveryUrl)}`, ""] : []),
           "# 2) 检查未认证请求是否返回 HTTP 401 与 WWW-Authenticate resource_metadata：",
           `curl --globoff -sS -i -X POST ${posixShellQuote(safeEndpointUrl)} \\`,
           "  -H 'Content-Type: application/json' \\",
@@ -300,549 +312,578 @@ export function ConnectTab({
           `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`
         ].join("\n")
       : isStatefulMode
-      ? [
-          `${curlTemplateNotice}# 当前项目为 stateful 会话模式：需先调用 initialize 获取 Mcp-Session-Id 响应头，`,
-          "# 后续 tools/list 请求需在请求头携带 -H 'Mcp-Session-Id: <返回的会话ID>'。",
-          `curl --globoff -sS -i -X POST ${posixShellQuote(safeEndpointUrl)} \\`,
-          "  -H 'Content-Type: application/json' \\",
-          "  -H 'Accept: application/json, text/event-stream' \\",
-          `  -H ${authHeaderArg} \\`,
-          `  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"studio-check","version":"1.0.0"}}}'`
-        ].join("\n")
-      : [
-          ...(curlTemplateNotice ? [curlTemplateNotice.trimEnd()] : []),
-          `curl --globoff -sS -X POST ${posixShellQuote(safeEndpointUrl)} \\`,
-          "  -H 'Content-Type: application/json' \\",
-          "  -H 'Accept: application/json, text/event-stream' \\",
-          `  -H ${authHeaderArg} \\`,
-          `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`
-        ].join("\n");
+        ? [
+            `${curlTemplateNotice}# 当前项目为 stateful 会话模式：需先调用 initialize 获取 Mcp-Session-Id 响应头，`,
+            "# 后续 tools/list 请求需在请求头携带 -H 'Mcp-Session-Id: <返回的会话ID>'。",
+            `curl --globoff -sS -i -X POST ${posixShellQuote(safeEndpointUrl)} \\`,
+            "  -H 'Content-Type: application/json' \\",
+            "  -H 'Accept: application/json, text/event-stream' \\",
+            `  -H ${authHeaderArg} \\`,
+            `  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"studio-check","version":"1.0.0"}}}'`
+          ].join("\n")
+        : [
+            ...(curlTemplateNotice ? [curlTemplateNotice.trimEnd()] : []),
+            `curl --globoff -sS -X POST ${posixShellQuote(safeEndpointUrl)} \\`,
+            "  -H 'Content-Type: application/json' \\",
+            "  -H 'Accept: application/json, text/event-stream' \\",
+            `  -H ${authHeaderArg} \\`,
+            `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`
+          ].join("\n");
 
-  return (
-    <ol className="mx-auto max-w-3xl" aria-label="快速接入步骤">
-      {/* Step 1: Service Status & Endpoint */}
-      <Step
-        num={1}
-        done={isRunning}
-        title="服务端点"
-        description={`网络方式：${tunnelShortLabel(status?.tunnelMode ?? project.tunnel)}${isOAuthRelayMode ? " · OAuth 2.1 + PKCE" : ""}`}
-        action={
-          <Button variant="ghost" size="sm" onClick={onGoConfig}>
-            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-            调整模式
-          </Button>
-        }
-      >
-        <div className="flex h-10 items-center gap-3 rounded-md border border-border bg-card pl-3 pr-1.5">
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-            <StatusDot
-              tone={isRunning ? "success" : "neutral"}
-              className={isRunning ? "ring-[3px] ring-status-success/20" : undefined}
-            />
-            <span className={isRunning ? "text-foreground" : "text-muted-foreground"}>
-              {isRunning ? "运行中" : "尚未启动"}
-            </span>
-            {isRunning && status?.runtimePid !== undefined && (
-              <span className="hidden font-mono text-[11px] tabular-nums text-muted-foreground sm:inline">
-                PID {status.runtimePid}
-              </span>
-            )}
-          </span>
-          <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-          <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={endpointUrl}>
-            {endpointUrl}
-          </code>
-          <CopyButton
-            value={endpointUrl}
-            label="复制"
-            size="xs"
-            className="shrink-0 [&_button]:border-transparent [&_button]:bg-transparent [&_button]:shadow-none"
+  const configuredAgentNames = Object.entries(status?.configSummary?.handoffAgents ?? project.handoffAgents ?? {})
+    .filter(([, p]) => Boolean(p?.trim()))
+    .map(([id]) => PROVIDER_LABEL[id] ?? id);
+
+  const missingRelayBeforeStart =
+    !isRunning &&
+    !cannotRestartInStudio &&
+    (isPublicMode || project.tunnel === "worker-relay") &&
+    (!effectiveRelayBaseUrl || !relayUrlApproved);
+
+  function openStaticClientSection() {
+    if (oauthSectionRef.current) oauthSectionRef.current.open = true;
+    setStaticClientPanelOpen(true);
+    window.requestAnimationFrame(() => {
+      oauthSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+
+  const toolsDisclosure = exposedTools.length > 0 && (
+    <details className="studio-disclosure">
+      <summary className="inline-flex select-none items-center gap-1.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronDown className="disclosure-chevron size-3.5" aria-hidden="true" />
+        <Wrench className="size-3.5" aria-hidden="true" />
+        <span>查看 {exposedTools.length} 个可用工具</span>
+      </summary>
+      <p className="mt-2 text-xs text-muted-foreground">绿点表示只读，黄点表示涉及沙箱、委派或直接修改。</p>
+      <ul className="mt-2 flex flex-wrap gap-1.5">
+        {exposedTools.map((toolName) => (
+          <li
+            key={toolName}
+            className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono text-xs text-foreground [overflow-wrap:anywhere]"
+          >
+            <StatusDot tone={READ_ONLY_TOOL_SET.has(toolName) ? "success" : "warning"} />
+            {toolName}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
+  const verificationStep = (
+    <Step
+      num={3}
+      done={stage3State === "done"}
+      title="发一条消息验证连接"
+      description="把下面的问题发给 AI，核对返回的文件路径和内容。"
+    >
+      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+        {firstPrompts.map((item) => (
+          <li
+            key={item.id}
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 max-sm:flex-col max-sm:items-start"
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">{item.label}</span>
+                <span className="text-xs text-muted-foreground">{item.hint}</span>
+              </div>
+              <p className="text-sm leading-relaxed text-foreground">{item.prompt}</p>
+            </div>
+            <CopyButton value={item.prompt} label="复制首问" size="xs" className="shrink-0" />
+          </li>
+        ))}
+      </ul>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/25 px-3 py-2 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 leading-relaxed">
+          {auditHint(activeSafetyMode, status?.configSummary?.auditEnabled)}
+        </span>
+        {!auditDisabled && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="ghost" size="xs" onClick={onRefreshAudit}>
+              <RefreshCw className="size-3" aria-hidden="true" />
+              刷新核对
+            </Button>
+            <Button variant="outline" size="xs" onClick={onGoAudit}>
+              打开审计
+              <ArrowRight className="size-3" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <details className="studio-disclosure">
+        <summary className="inline-flex select-none items-center gap-1.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronDown className="disclosure-chevron size-3.5" aria-hidden="true" />
+          <Terminal className="size-3.5" aria-hidden="true" />
+          <span>终端一键自检命令（curl）</span>
+        </summary>
+        <div className="mt-2">
+          <CodeBlock
+            title={
+              isOAuthRelayMode
+                ? "curl · OAuth 2.1 发现文档与 401 检查"
+                : isStatefulMode
+                  ? hasUsableCredential
+                    ? "curl · initialize（stateful 会话）"
+                    : "curl · initialize 模板（需显示明文）"
+                  : hasUsableCredential
+                    ? "curl · tools/list 验证"
+                    : "curl · tools/list 模板（需显示明文）"
+            }
+            code={curlVerifyCmd}
+            copyDisabled={!isOAuthRelayMode && !hasUsableCredential}
           />
         </div>
+      </details>
+    </Step>
+  );
 
-        {isRunning && status?.tunnelMode === "worker-relay" && status.relayAttached === false && (
-          <Alert variant="warning">
-            本地 MCP 服务已运行，但 Relay Runner 尚未附着到 Cloudflare Worker
-            {status.relayLastError ? `（${status.relayLastError}）` : ""}。若曾在 Relay Console 切换模式或轮换密钥，请在「模式配置」填写{" "}
-            <code className="font-mono">RELAY_ADMIN_TOKEN</code> 后重新启动以同步。
-          </Alert>
+  const stoppedSummaryText = cannotRestartInStudio
+    ? `检测到无法在 Studio 安全还原的自定义 CLI 参数（${unrestorableFlags.join(" ")}），请使用原 CLI 命令重启或在模式配置中切换。`
+    : isCliProject
+      ? "将沿用上次 CLI 参数启动。要调整接入方式，请先在「模式配置」改用 Studio 管理。"
+      : isHistoricalProject
+        ? "将沿用历史配置启动。要调整接入方式，请前往「模式配置」。"
+        : isPublicMode
+          ? missingRelayBeforeStart
+            ? "启动公网 MCP 前，请先在模式配置确认你的 Cloudflare Worker 中继地址。"
+            : "启动后同一个 HTTPS 地址可同时接入多个客户端，各客户端独立 OAuth 授权并共享本项目权限。"
+          : isOAuthRelayMode
+            ? "启动后会拉起本地 MCP 服务与 Relay Runner，使远端客户端可通过 OAuth 2.1 安全访问。"
+            : "启动后会生成此项目的专用密钥，并在下方显示客户端接入命令。";
+
+  return (
+    <div className="w-full space-y-5 [overflow-wrap:anywhere]">
+      {isCliOverride && (
+        <Alert variant="info" className="flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 leading-relaxed">
+            当前目录正由 CLI 进程临时运行（端口 <code className="font-mono">:{activePort}</code> ·{" "}
+            {tunnelShortLabel(activeTunnel, activeRelayAuthMode)}
+            ）。本页展示实时 CLI 端点；Studio 保存的原配置未被覆写，停止后自动恢复。
+          </span>
+          <Button size="xs" variant="outline" onClick={onGoConfig}>
+            查看原配置
+          </Button>
+        </Alert>
+      )}
+
+      {/* Compact Live Service Hero + Integrated Stage Bar + Scope Strip */}
+      <section aria-label="项目授权范围与连接阶段" className="studio-panel overflow-hidden">
+        <ServiceStack
+          session={`${project.id}:${status?.runtimePid}:${status?.startedAt}`}
+          running={isRunning}
+          startedAt={status?.startedAt}
+          action={serviceAction}
+          disabled={busyAction !== null}
+          needsRelay={missingRelayBeforeStart}
+          cliOnly={cannotRestartInStudio}
+          activity={activity}
+          onStart={onStart}
+          onStop={onStop}
+          onConfigure={onGoConfig}
+        />
+
+        {isRunning && (
+          <div className="grid grid-cols-3 gap-1 border-t border-border/70 bg-secondary/20 px-2 py-1.5 sm:gap-2 sm:px-4">
+            <StageIndicator interactive index={1} label="服务地址" state={stage1State} detail={stage1Detail} />
+            <StageIndicator interactive index={2} label={stage2Label} state={stage2State} detail={stage2Detail} />
+            <StageIndicator interactive index={3} label="首次调用" state={stage3State} detail={stage3Detail} />
+          </div>
         )}
 
-        {exposedTools.length > 0 && (
-          <details className="studio-disclosure">
-            <summary className="inline-flex select-none items-center gap-1.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <ChevronDown className="disclosure-chevron size-3.5" aria-hidden="true" />
-              <Wrench className="size-3.5" aria-hidden="true" />
-              <span>已暴露 {exposedTools.length} 个 MCP 工具（绿点为纯只读，无宿主机写权限）</span>
-            </summary>
-            <ul className="mt-2 flex flex-wrap gap-1.5">
-              {exposedTools.map((toolName) => (
-                <li
-                  key={toolName}
-                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-border bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground [overflow-wrap:anywhere]"
-                >
-                  <StatusDot tone={READ_ONLY_TOOL_SET.has(toolName) ? "success" : "warning"} />
-                  {toolName}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </Step>
-
-      {/* Step 2: Client Connection Setup */}
-      <Step
-        num={2}
-        done={Boolean(exportedInfo)}
-        title={
-          isSuperAssistantMode
-            ? "导出配置并启动本地代理（MCP-SuperAssistant）"
-            : isOAuthRelayMode
-              ? "在 Gemini Connected Apps / DevMode 中完成 OAuth 2.1 绑定"
-              : isLocalClient ? "连接本地 MCP 客户端" : "复制远端 MCP 接入凭证"
-        }
-        description={
-          isSuperAssistantMode
-            ? "MCP-SuperAssistant 为独立第三方开源扩展（MIT），RepoSpace 仅提供标准 MCP 端点与兼容配置，不捆绑其代码。"
-            : isOAuthRelayMode
-              ? "当前项目使用按 Connector 隔离的 Cloudflare Worker OAuth 2.1（支持 DCR 自动注册与手动 Client ID/Secret 兜底），无需粘贴静态 Bearer Token。"
-              : isLocalClient
-                ? "通过 Streamable HTTP 让本地客户端按需读取代码。极致只读即可使用，无需在「模式配置」中开启 Agent Handoff 派发改动。"
-                : "将下方 URL 与 Bearer Token 填入你的远端 MCP 客户端即可直连。"
-        }
-        action={
-          !isOAuthRelayMode ? (
-            <Button variant="ghost" size="sm" disabled={!isRunning || busyAction !== null} aria-pressed={revealSecrets} onClick={onToggleSecrets}>
-              {revealSecrets ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
-              {revealSecrets ? "隐藏密钥" : "显示明文"}
-            </Button>
-          ) : undefined
-        }
-      >
-        {!isRunning && (
-          <Alert variant="warning" className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="min-w-0 flex-1">
-              {isOAuthRelayMode ? (
-                <>
-                  本地桥接与 Relay Runner 当前处于<strong>已停止</strong>状态。启动后即可由 Worker 边缘将 Gemini 的已鉴权工具调用安全转发到本机。
-                </>
-              ) : hasGeneratedToken ? (
-                <>
-                  当前服务处于<strong>已停止</strong>状态。请启动服务后使用本次生成的新凭证。
-                </>
-              ) : (
-                <>服务尚未启动。启动后会为该项目生成独立的 Bearer Token。</>
-              )}
-            </span>
-            <Button size="xs" className="shrink-0" onClick={onStart} disabled={busyAction !== null}>
-              <Play className="size-3" aria-hidden="true" />
-              {busyAction === "start" ? "启动中..." : "启动服务"}
-            </Button>
-          </Alert>
-        )}
-
-        {isRunning && !isOAuthRelayMode && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {!revealSecrets && "复制凭证或配置片段前请先点击「显示明文」。"}
-            服务重启或轮换密钥后，请更新客户端配置和环境变量。
+        {relayUnattached && (
+          <p className="border-t border-border/70 bg-secondary/20 px-4 py-1.5 text-center text-xs text-status-warning sm:hidden">
+            本地已启动，Relay 未附着
           </p>
         )}
 
-        {isSuperAssistantMode && snippets ? (
-          <>
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <SegmentedControl
-                  ariaLabel="MCP-SuperAssistant 传输方式"
-                  value={saTransport}
-                  onChange={setSaTransport}
-                  options={TRANSPORT_OPTIONS}
-                />
+        {/* Unified Stopped Launch Readiness Strip (eliminates redundant second card below Hero) */}
+        {!isRunning && (
+          <div className="space-y-3 border-t border-border bg-card px-4 py-3.5 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-foreground">
+                    {cannotRestartInStudio
+                      ? `CLI 自定义参数项目`
+                      : missingRelayBeforeStart
+                        ? "启动前需配置中继地址"
+                        : isPublicMode
+                          ? "准备启动公网 MCP 服务"
+                          : "准备启动本地 MCP 服务"}
+                  </h2>
+                  <Badge variant={safetyBadgeVariant(activeSafetyMode)}>{safetyShortLabel(activeSafetyMode)}</Badge>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">{stoppedSummaryText}</p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1">
                 <Button
-                  variant="secondary"
+                  variant={missingRelayBeforeStart || cannotRestartInStudio ? "default" : "outline"}
                   size="sm"
-                  disabled={exportDisabled}
-                  onClick={onExportConfig}
+                  onClick={onGoConfig}
                 >
-                  <FileOutput className="size-3.5" aria-hidden="true" />
-                  一键写入配置文件
+                  <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                  {cannotRestartInStudio
+                    ? "查看只读配置"
+                    : missingRelayBeforeStart
+                      ? "配置中继地址"
+                      : "调整模式或权限"}
                 </Button>
               </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {saTransport === "http"
-                  ? "Streamable HTTP · 由 Studio 实时托管，停止服务或轮换密钥会立即生效。"
-                  : "stdio · 由 mcp-superassistant-proxy 拉起独立子进程运行。"}
-              </p>
             </div>
 
-            {saTransport === "http" && isRunning && !hasGeneratedToken && (
-              <Alert variant="warning">
-                尚未生成该项目的独立 Bearer Token，请在「模式配置」保存并重启服务后再一键写入配置文件。
-              </Alert>
-            )}
-
-            {saTransport === "stdio" && !hasRuntimeConfig && (
-              <Alert variant="warning">
-                {snippets.stdioWarning ?? "尚未生成受信任的 runtime.config.json。请先启动一次服务初始化项目，再导出 stdio 配置。"}
-              </Alert>
-            )}
-
-            {saTransport === "stdio" && hasRuntimeConfig && (
-              <Alert variant="warning">
-                stdio 模式由 <code className="font-mono">mcp-superassistant-proxy</code> 自行拉起独立进程；
-                你在 Studio 点击“停止服务”或切换安全模式不会关闭已运行的 stdio 进程，修改后需手动重启 proxy。
-              </Alert>
-            )}
-
-            {exportedInfo && (
-              <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-status-success">
-                <Check className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  已写入 <code className="font-mono">{exportedInfo.filePath}</code>（权限 0600）
-                </span>
-              </p>
-            )}
-
-            {saTransport === "stdio" && !hasRuntimeConfig ? null : (
+            {cannotRestartInStudio && (
               <CodeBlock
-                copyDisabled={!hasUsableCredential}
-                title={
-                  saTransport === "http"
-                    ? "2A · mcp-superassistant.config.json（Streamable HTTP · 推荐）"
-                    : "2A · mcp-superassistant.config.json（stdio 独立进程）"
-                }
-                code={
-                  saTransport === "http"
-                    ? snippets.superAssistantHttpConfig
-                    : snippets.superAssistantStdioConfig
-                }
+                title="终端 CLI 启动命令（请附带原始自定义参数）"
+                code={cliStartGuidanceCommand(project.projectRoot, platform)}
               />
             )}
-            {exportedInfo ? (
-              <CodeBlock
-                title="2B · 在终端运行本地代理（启动后监听 http://localhost:3006/mcp）"
-                code={exportedInfo.proxyCommand}
-              />
-            ) : (
-              <Alert variant="info">
-                2B · 请先点击「一键写入配置文件」，再复制代理启动命令。切换项目、传输方式或重启、轮换密钥后需重新写入。
-              </Alert>
+
+            {missingRelayBeforeStart && isPublicMode && (
+              <WorkerRelayDeployGuide deployed={false} context="connect" />
             )}
-          </>
-        ) : snippets && isOAuthRelayMode ? (
-          <>
-            <Alert variant="info">
-              <div className="flex items-start gap-2">
-                <Cloud className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <div className="space-y-1">
-                  <div>
-                    <strong>Gemini Connected Apps / DevMode 绑定步骤：</strong>
-                  </div>
-                  <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed">
-                    <li>
-                      打开 <code className="font-mono">gemini.google.com/devmode</code>（或{" "}
-                      <code className="font-mono">Settings → Connected Apps → Add a custom app</code>）。
-                    </li>
-                    <li>
-                      在 <strong>MCP Server URL</strong> 中粘贴下方地址；<strong>Additional settings 默认留空</strong>
-                      （Worker 会自动通过 RFC 9728 / 8414 / 7591 完成动态客户端注册）。
-                    </li>
-                    <li>
-                      点击 <strong>Next</strong>，确认授权页域名是你自己的 Worker，再输入 Relay 授权密码{" "}
-                      （<code className="font-mono">RELAY_ADMIN_PASSWORD</code>）并同意。仅未设置独立密码的旧部署才使用管理员 Token。
-                    </li>
-                  </ol>
-                </div>
-              </div>
-            </Alert>
-
-            <CodeBlock title="MCP Server URL（粘贴到 Gemini 弹窗）" code={snippets.remoteHttpEndpoint} />
-
-            <details className="studio-disclosure rounded-md border border-border">
-              <summary className="flex select-none items-center gap-2 rounded-md px-3.5 py-2.5 text-xs font-medium hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <ChevronDown className="disclosure-chevron size-4 text-muted-foreground" aria-hidden="true" />
-                <KeyRound className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <span>可选：手动 OAuth Client ID / Secret（对应 Additional settings）与授权会话管理</span>
-              </summary>
-              <div className="space-y-3 border-t border-border p-3.5">
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  仅当 Gemini 自动注册失败、或你希望在 Gemini 弹窗展开 <strong>Additional settings</strong>{" "}
-                  手动填入固定 Client ID / Secret，或需要立即吊销已授权会话时使用。
-                </p>
-
-                <div className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-                  管理请求目标源（仅来自「模式配置」已确认地址）：
-                  <code className="ml-1 font-mono text-foreground">
-                    {effectiveRelayBaseUrl || "未配置或格式无效"}
-                  </code>
-                  {effectiveConnectorId && (
-                    <span className="ml-2">
-                      · Connector：<code className="font-mono text-foreground">{effectiveConnectorId}</code>
-                    </span>
-                  )}
-                </div>
-
-                {hasRelayOriginMismatch && (
-                  <Alert variant="warning">
-                    当前项目状态文件记录的 Relay 地址（<code className="font-mono">{status?.relayBaseUrl}</code>）与「模式配置」中已确认的 Worker 源不一致。管理凭证仅会发送至你在「模式配置」显式确认的源，不会自动信任项目目录状态文件。
-                  </Alert>
-                )}
-
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[220px] flex-1 space-y-1.5">
-                    <Label htmlFor="oauth-admin-token">RELAY_ADMIN_TOKEN（仅本次管理调用，不落盘）</Label>
-                    <Input
-                      id="oauth-admin-token"
-                      type="password"
-                      autoComplete="off"
-                      value={oauthAdminToken}
-                      onChange={(e) => setOauthAdminToken(e.target.value)}
-                      placeholder="输入你的 Worker RELAY_ADMIN_TOKEN"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={oauthBusy !== null}
-                    onClick={() => void handleFetchOAuthStatus()}
-                  >
-                    <RefreshCw className={cn("size-3.5", oauthBusy === "status" && "animate-spin")} aria-hidden="true" />
-                    查询状态
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={oauthBusy !== null}
-                    onClick={() => void handleCreateStaticClient()}
-                  >
-                    <KeyRound className="size-3.5" aria-hidden="true" />
-                    {oauthBusy === "create" ? "生成中..." : "生成静态 Client"}
-                  </Button>
-                </div>
-
-                {oauthError && (
-                  <Alert variant="destructive" role="alert">
-                    {oauthError}
-                  </Alert>
-                )}
-                {oauthNotice && <Alert variant="success">{oauthNotice}</Alert>}
-
-                {createdStaticClient && (
-                  <div className="space-y-2 rounded-md border border-border bg-secondary/40 p-3">
-                    <div className="text-xs font-medium text-foreground">
-                      已生成静态 OAuth 凭证（Secret 仅展示本次，请立即粘贴到 Gemini 的 Additional settings）
-                    </div>
-                    <CodeBlock title="OAuth Client ID" code={createdStaticClient.clientId} />
-                    <CodeBlock title="OAuth Client Secret（仅显示一次）" code={createdStaticClient.clientSecret} />
-                  </div>
-                )}
-
-                {oauthStatus && (
-                  <div className="space-y-2.5 rounded-md border border-border bg-card p-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-muted-foreground">静态 Client：</span>
-                        {oauthStatus.staticClient ? (
-                          <code className="font-mono text-foreground">{oauthStatus.staticClient.clientId}</code>
-                        ) : (
-                          <span className="text-muted-foreground">未创建（使用自动 DCR）</span>
-                        )}
-                      </div>
-                      {oauthStatus.staticClient && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={oauthBusy !== null}
-                          onClick={() => void handleDeleteStaticClient()}
-                        >
-                          <Trash2 className="size-3" aria-hidden="true" />
-                          删除静态 Client
-                        </Button>
-                      )}
-                    </div>
-
-                    <div className="border-t border-border pt-2.5">
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="font-medium text-foreground">
-                          已授权会话（{oauthStatus.grants.length}）
-                        </span>
-                        {oauthStatus.grants.length > 0 && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={oauthBusy !== null}
-                            onClick={() => void handleRevokeGrant(undefined)}
-                          >
-                            <ShieldAlert className="size-3" aria-hidden="true" />
-                            全部吊销
-                          </Button>
-                        )}
-                      </div>
-                      {oauthStatus.grants.length === 0 ? (
-                        <p className="text-muted-foreground">当前没有活跃的 OAuth 授权会话。</p>
-                      ) : (
-                        <ul className="space-y-1.5">
-                          {oauthStatus.grants.map((grant) => (
-                            <li
-                              key={grant.grantId}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-secondary/30 px-2.5 py-1.5"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate font-medium text-foreground">
-                                  {grant.clientName || grant.clientId}
-                                </div>
-                                <div className="truncate font-mono text-[11px] text-muted-foreground">
-                                  scope: {grant.scope} · 最近使用: {new Date(grant.lastUsedAt).toLocaleString()}
-                                </div>
-                              </div>
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="outline"
-                                disabled={oauthBusy !== null}
-                                onClick={() => void handleRevokeGrant(grant.grantId)}
-                              >
-                                吊销
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </details>
-          </>
-        ) : snippets ? (
-          <>
-            {project.clientPreset === "gemini-devmode" && (
-              <Alert variant="info">
-                <div className="flex items-start gap-2">
-                  <Cloud className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    <strong>提示：</strong>
-                    当前项目未启用 Cloudflare Worker Relay OAuth 2.1 模式。如需接入消费级{" "}
-                    <code className="font-mono">gemini.google.com/devmode</code>，请在「模式配置」选择{" "}
-                    <strong>Cloudflare Worker Relay + OAuth 2.1</strong>。
-                  </span>
-                </div>
-              </Alert>
-            )}
-            {isLocalClient && (status?.safetyMode ?? project.safetyMode) !== "read-only-strict" && (
-              <Alert variant="warning">
-                此项目并非极致只读。客户端会获得当前模式开放的全部工具，请先在「模式配置」核对授权范围。
-              </Alert>
-            )}
-            {!isLocalClient && <CodeBlock title="MCP Server URL" code={endpointUrl} />}
-            {isRunning && hasGeneratedToken && (
-              <>
-                <CodeBlock
-                  title="裸 Bearer Token（不含 Bearer 前缀）"
-                  code={snippets.bearerToken}
-                  copyDisabled={!hasUsableCredential}
-                />
-                <CodeBlock
-                  title="完整 Authorization 请求头"
-                  code={`Authorization: Bearer ${snippets.bearerToken}`}
-                  copyDisabled={!hasUsableCredential}
-                />
-                {isLocalClient && snippets.localClients && (
-                  <LocalClientSetup configs={snippets.localClients} copyDisabled={!hasUsableCredential} />
-                )}
-              </>
-            )}
-          </>
-        ) : null}
-      </Step>
-
-      <Step
-        num={3}
-        done={false}
-        title={isSuperAssistantMode ? "在 Chrome 扩展中连接并开始对话" : "快速自检连通性"}
-        description={auditHint(status?.safetyMode ?? project.safetyMode, status?.configSummary?.auditEnabled)}
-      >
-        {isSuperAssistantMode && snippets && (
-          <>
-            <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-foreground marker:text-muted-foreground">
-              <li>
-                前往{" "}
-                <a className="underline" href="https://chromewebstore.google.com/detail/mcp-superassistant/kngiafgkdnlkgmefdafaibkibegkcaef" target="_blank" rel="noopener noreferrer">
-                  Chrome 应用商店的 MCP-SuperAssistant 页面
-                </a>，核对第三方扩展申请的权限，确认后再安装。
-              </li>
-              <li>
-                打开 <code className="font-mono">gemini.google.com</code>，在 Chrome 扩展 <strong>MCP-SuperAssistant</strong> 选{" "}
-                <strong>Streamable HTTP</strong>，地址填 <code className="font-mono font-semibold">http://localhost:3006/mcp</code>。
-              </li>
-              <li>
-                在扩展右侧 <strong>Tools</strong> 列表中，建议取消勾选自带的 <code className="font-mono">browser_*</code>，只保留底部{" "}
-                <code className="font-mono font-semibold">repospace</code> 工具（更省上下文且更安全）。
-              </li>
-              <li>
-                在 Gemini 新开对话，先点击输入框旁的 <strong>MCP</strong> 按钮插入 <strong>MCP Instructions</strong>，再发送问题。
-              </li>
-              <li>
-                出现工具卡片时，核对工具名和文件路径，再手动点击 <strong>Run</strong>。
-                如果结果停在卡片里，点击 <strong>Insert</strong> 回填，确认后发送。
-              </li>
-            </ol>
-          </>
+          </div>
         )}
 
-        <details className="studio-disclosure">
-          <summary className="inline-flex select-none items-center gap-1.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <ChevronDown className="disclosure-chevron size-3.5" aria-hidden="true" />
-            <Terminal className="size-3.5" aria-hidden="true" />
-            <span>终端一键自检命令（1 秒验证 MCP 服务）</span>
-          </summary>
-          <div className="mt-2">
-            <CodeBlock
-              title={
-                isOAuthRelayMode
-                  ? "curl 验证 OAuth 2.1 发现文档与 401 WWW-Authenticate"
-                  : isStatefulMode
-                    ? hasUsableCredential
-                      ? "curl initialize 验证（stateful 会话模式）"
-                      : "curl initialize 验证模板（需先启动并显示明文）"
-                    : hasUsableCredential
-                      ? "curl tools/list 验证"
-                      : "curl tools/list 验证模板（需先启动并显示明文）"
+        {/* Compact Authorized Directory & Scope Strip */}
+        <div className="border-t border-border bg-sidebar/45 px-4 py-2 sm:px-5">
+          <details className="studio-disclosure text-xs text-muted-foreground">
+            <summary className="flex min-h-8 items-center gap-2 hover:text-foreground sm:min-h-7">
+              <ChevronDown className="disclosure-chevron size-3.5 shrink-0" aria-hidden="true" />
+              <FolderLock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <code
+                className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                title={project.projectRoot}
+              >
+                {project.projectRoot}
+              </code>
+              <span className="hidden shrink-0 items-center gap-1.5 md:inline-flex">
+                <Badge variant={safetyBadgeVariant(activeSafetyMode)}>{safetyShortLabel(activeSafetyMode)}</Badge>
+                <span className="text-muted-foreground">{extraReq.label}</span>
+              </span>
+              <span className="shrink-0 text-muted-foreground md:hidden">
+                {safetyShortLabel(activeSafetyMode)}
+              </span>
+            </summary>
+            <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2 pl-5">
+              <p className="leading-relaxed">
+                <strong className="font-medium text-foreground">{extraReq.label}：</strong>
+                {extraReq.detail}
+              </p>
+              {(activeSafetyMode === "read-only-strict" || activeSafetyMode === "read-only-sandbox") && (
+                <p className="leading-relaxed">{safetyScopeSummary(activeSafetyMode)}</p>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <CopyButton value={project.projectRoot} label="复制目录路径" size="xs" />
+                <Button variant="outline" size="xs" onClick={onGoConfig}>
+                  <SlidersHorizontal className="size-3" aria-hidden="true" />
+                  调整模式与权限
+                </Button>
+              </div>
+            </div>
+          </details>
+          {(activeSafetyMode === "workspace-direct-edit" || activeSafetyMode === "sandbox-plus-handoff") && (
+            <p className="mt-1 pl-5 text-xs font-medium leading-relaxed text-status-warning">
+              {safetyScopeSummary(activeSafetyMode)}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* Active Guided Quick-Connect Steps (30-Second Happy Path) */}
+      {isRunning &&
+        (isPublicMode ? (
+          <ol className="space-y-0" aria-label="Public MCP 快速接入步骤">
+            <Step
+              num={1}
+              done={Boolean(safeEndpointUrl) && !relayUnattached}
+              title="复制项目 MCP 地址"
+              description="所有客户端共用同一 HTTPS 地址，分别 OAuth 授权，请勿在地址中添加密钥。"
+            >
+              <EndpointRow url={safeEndpointUrl} relayUnattached={relayUnattached} publicMode />
+
+              {relayUnattached && (
+                <Alert variant="warning">
+                  本地 MCP 服务已运行，但 Relay Runner 尚未附着到 Cloudflare Worker
+                  {status?.relayLastError ? `（${status.relayLastError}）` : ""}。若曾在 Relay Console
+                  切换模式或轮换密钥，请在「模式配置」填写 <code className="font-mono">RELAY_ADMIN_TOKEN</code>{" "}
+                  后重新启动以同步。
+                </Alert>
+              )}
+
+              {toolsDisclosure}
+            </Step>
+
+            <Step
+              num={2}
+              done={stage2State === "pending-verified"}
+              title="添加一个或多个客户端"
+              description={
+                activeSafetyMode === "workspace-direct-edit"
+                  ? "所有已授权客户端都能直接改文件，任一客户端修改后其他客户端重新读取即可同步。"
+                  : "切换教程不会断开已接入的客户端，所有客户端共享当前项目权限。"
               }
-              code={curlVerifyCmd}
-              copyDisabled={!isOAuthRelayMode && !hasUsableCredential}
-            />
-          </div>
-        </details>
-      </Step>
-    </ol>
+            >
+              <PublicClientGuides
+                project={project}
+                status={status}
+                safeEndpointUrl={safeEndpointUrl}
+                effectiveRelayBaseUrl={effectiveRelayBaseUrl}
+                relayProxyUrl={relayProxyUrl}
+                effectiveConnectorId={effectiveConnectorId}
+                relayUrlApproved={relayUrlApproved}
+                hasRelayOriginMismatch={hasRelayOriginMismatch}
+                publicClientGuide={publicClientGuide}
+                onPublicClientGuideChange={setPublicClientGuide}
+                oauthStatus={oauthStatus}
+                onOAuthStatusChange={setOauthStatus}
+                staticClientPanelOpen={staticClientPanelOpen}
+                onStaticClientPanelOpenChange={setStaticClientPanelOpen}
+                oauthSectionRef={oauthSectionRef}
+                onOpenStaticClientSection={openStaticClientSection}
+              />
+            </Step>
+
+            {verificationStep}
+          </ol>
+        ) : (
+          <ol className="space-y-0" aria-label="快速接入步骤">
+            <Step
+              num={1}
+              done={!relayUnattached}
+              title="项目 MCP 地址"
+              description={
+                startedTime ? (
+                  <span>
+                    <span className="max-sm:hidden">启动于 {startedTime} · </span>
+                    重启或轮换密钥后需更新凭证。
+                  </span>
+                ) : (
+                  `网络方式：${tunnelShortLabel(activeTunnel)}${isOAuthRelayMode ? " · OAuth 2.1 + PKCE" : ""}`
+                )
+              }
+            >
+              <EndpointRow url={endpointUrl} relayUnattached={relayUnattached} />
+
+              {relayUnattached && (
+                <Alert variant="warning">
+                  本地 MCP 服务已运行，但 Relay Runner 尚未附着到 Cloudflare Worker
+                  {status?.relayLastError ? `（${status.relayLastError}）` : ""}。请在「模式配置」填写{" "}
+                  <code className="font-mono">RELAY_ADMIN_TOKEN</code> 后重新启动以同步。
+                </Alert>
+              )}
+
+              {toolsDisclosure}
+            </Step>
+
+            <Step
+              num={2}
+              done={stage2State === "pending-verified"}
+              title={
+                isSuperAssistantMode
+                  ? "写入代理配置并连接 Chrome 扩展"
+                  : isOAuthRelayMode
+                    ? "在远端客户端完成 OAuth 2.1 绑定"
+                    : isLocalClient
+                      ? "配置本地客户端"
+                      : "填入远端客户端连接凭证"
+              }
+              description={
+                isSuperAssistantMode
+                  ? "写入 0600 配置并启动 localhost:3006 代理，再在 MCP-SuperAssistant 扩展连接。"
+                  : isOAuthRelayMode
+                    ? "使用按 Connector 隔离的 Worker OAuth 2.1（自动 DCR 或手动 Client ID/Secret），无需静态 Bearer Token。"
+                    : isLocalClient
+                      ? revealSecrets
+                        ? "先设置环境变量，再合并下方客户端配置片段。"
+                        : "选择客户端后点击「显示明文」即可一键复制完整命令。"
+                      : "把上方地址和 Bearer Token 填入支持 Streamable HTTP 的客户端。" +
+                        (revealSecrets ? "" : "复制前请先点击「显示明文」。")
+              }
+              action={
+                !isOAuthRelayMode && !isSuperAssistantMode ? (
+                  <Button
+                    variant={revealSecrets ? "outline" : "secondary"}
+                    size="xs"
+                    disabled={busyAction !== null}
+                    aria-pressed={revealSecrets}
+                    onClick={onToggleSecrets}
+                  >
+                    {revealSecrets ? (
+                      <EyeOff className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="size-3.5" aria-hidden="true" />
+                    )}
+                    {revealSecrets ? "隐藏密钥" : "显示明文"}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {snippets && (
+                <LocalAndExtensionGuides
+                  project={project}
+                  status={status}
+                  snippets={snippets}
+                  isWindows={isWindows}
+                  isSuperAssistantMode={isSuperAssistantMode}
+                  isOAuthRelayMode={isOAuthRelayMode}
+                  isLocalClient={isLocalClient}
+                  isLoopbackOnly={isLoopbackOnly}
+                  activeSafetyMode={activeSafetyMode}
+                  activeTunnel={activeTunnel}
+                  hasGeneratedToken={hasGeneratedToken}
+                  hasUsableCredential={hasUsableCredential}
+                  hasRuntimeConfig={hasRuntimeConfig}
+                  revealSecrets={revealSecrets}
+                  busyAction={busyAction}
+                  exportDisabled={exportDisabled}
+                  exportedInfo={exportedInfo}
+                  saTransport={saTransport}
+                  setSaTransport={setSaTransport}
+                  localClient={localClient}
+                  setLocalClient={setLocalClient}
+                  effectiveRelayBaseUrl={effectiveRelayBaseUrl}
+                  relayProxyUrl={relayProxyUrl}
+                  effectiveConnectorId={effectiveConnectorId}
+                  relayUrlApproved={relayUrlApproved}
+                  hasRelayOriginMismatch={hasRelayOriginMismatch}
+                  staticClientPanelOpen={staticClientPanelOpen}
+                  onStaticClientPanelOpenChange={setStaticClientPanelOpen}
+                  oauthStatus={oauthStatus}
+                  onOAuthStatusChange={setOauthStatus}
+                  onToggleSecrets={onToggleSecrets}
+                  onExportConfig={onExportConfig}
+                  onGoConfig={onGoConfig}
+                />
+              )}
+            </Step>
+
+            {verificationStep}
+          </ol>
+        ))}
+
+      {/* Daily Returning-User Operational Glances */}
+      <OperationalGlances
+        isRunning={isRunning}
+        handoffConfigured={handoffConfigured}
+        configuredAgentNames={configuredAgentNames}
+        handoff={handoff}
+        auditDisabled={auditDisabled}
+        auditEntries={auditEntries}
+        auditStats={auditStats}
+        onGoConfig={onGoConfig}
+        onGoApprovals={onGoApprovals}
+        onGoAudit={onGoAudit}
+        onRefreshAudit={onRefreshAudit}
+      />
+    </div>
   );
 }
 
-function LocalClientSetup({ configs, copyDisabled }: {
-  configs: NonNullable<ClientSnippetsBundle["localClients"]>;
-  copyDisabled: boolean;
+function EndpointRow({
+  url,
+  relayUnattached,
+  publicMode = false
+}: {
+  url: string | null;
+  relayUnattached: boolean;
+  publicMode?: boolean;
 }) {
+  const warning = !url || relayUnattached;
+  const placeholder = "请在「模式配置」填写公网 HTTPS Worker 地址";
   return (
-    <div className="space-y-3">
-      <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed">
-        <li>
-          在启动客户端的环境中设置 <code className="font-mono">{configs.tokenEnv}</code>，值填上方裸 Token。
-          请勿将密钥写入仓库。
-        </li>
-        <li>
-          选择对应的配置片段，合并到已有配置中。保留环境变量引用，重启客户端使变量生效。
-        </li>
-        <li>在客户端确认已连接 repospace，尝试列出项目根目录。</li>
-      </ol>
-      <CodeBlock title="Codex CLI · ~/.codex/config.toml" code={configs.codex} copyDisabled={copyDisabled} />
-      <CodeBlock title="Claude Code · 客户端项目根目录的 .mcp.json" code={configs.claudeCode} copyDisabled={copyDisabled} />
-      <CodeBlock title="Cursor · ~/.cursor/mcp.json" code={configs.cursor} copyDisabled={copyDisabled} />
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-2xs sm:gap-3 sm:pl-3.5">
+      <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs font-medium", !warning && "max-sm:sr-only")}>
+        <StatusDot
+          tone={warning ? "warning" : "success"}
+          className={!warning ? "ring-[3px] ring-status-success/20" : undefined}
+        />
+        {!url ? "需公网 HTTPS" : relayUnattached ? "Relay 未附着" : publicMode ? "HTTPS 就绪" : "端点就绪"}
+      </span>
+      <span className="hidden h-4 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
+      <code
+        className={cn(
+          "min-w-0 flex-1 truncate font-mono text-xs text-foreground sm:text-sm",
+          warning && "max-sm:order-last max-sm:basis-full"
+        )}
+        title={url ?? placeholder}
+      >
+        {url ?? placeholder}
+      </code>
+      <CopyButton
+        value={url ?? ""}
+        disabled={!url}
+        label={publicMode ? "复制 URL" : "复制"}
+        size="xs"
+        compact
+        className="ml-auto shrink-0"
+      />
     </div>
+  );
+}
+
+function StageIndicator({
+  index,
+  label,
+  state,
+  detail,
+  interactive
+}: {
+  index: 1 | 2 | 3;
+  label: string;
+  state: "done" | "warning" | "pending-verified" | "idle";
+  detail: string;
+  interactive: boolean;
+}) {
+  function goToStep() {
+    const target = document.getElementById(`connection-step-${index}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+    });
+  }
+
+  const content = (
+    <>
+      <span className="flex items-center justify-center gap-1.5 text-xs font-semibold text-foreground">
+        <StatusDot
+          tone={state === "done" ? "success" : state === "warning" ? "warning" : "neutral"}
+          className={
+            state === "pending-verified"
+              ? "bg-brand ring-[3px] ring-brand/25"
+              : state === "done"
+                ? "ring-[3px] ring-status-success/20"
+                : undefined
+          }
+        />
+        <span className="truncate">{label}</span>
+        {interactive && <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
+      </span>
+      <span className="mt-0.5 block max-w-full truncate text-[11px] leading-4 text-muted-foreground tabular-nums max-sm:sr-only">
+        {detail}
+      </span>
+    </>
+  );
+
+  const layout = "min-w-0 rounded-lg px-2 py-1.5 text-center max-sm:min-h-10 max-sm:justify-center";
+  return interactive ? (
+    <button
+      type="button"
+      aria-controls={`connection-step-${index}`}
+      onClick={goToStep}
+      className={cn(
+        layout,
+        "flex cursor-pointer flex-col items-center transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+      )}
+    >
+      <span className="sr-only">前往步骤 {index}，</span>
+      {content}
+    </button>
+  ) : (
+    <div className={layout}>{content}</div>
   );
 }
 
@@ -857,25 +898,27 @@ function Step({
   num: number;
   done: boolean;
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <li className="group relative pb-10 pl-10 last:pb-0">
+    <li
+      id={`connection-step-${num}`}
+      tabIndex={-1}
+      className="group relative scroll-mt-4 rounded-xl pb-6 pl-9 last:pb-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring sm:pl-11"
+    >
       <span
         aria-hidden="true"
-        className="absolute bottom-1.5 left-3 top-[30px] w-px -translate-x-1/2 bg-border group-last:hidden"
+        className="absolute bottom-1 left-3.5 top-8 w-px -translate-x-1/2 bg-border group-last:hidden"
       />
       <StepCircle num={num} done={done} />
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold leading-6 tracking-tight text-foreground">{title}</h2>
-          {description && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h2 className="text-[15px] font-semibold leading-7 tracking-tight text-foreground">{title}</h2>
         {action && <div className="flex shrink-0 items-center gap-1.5">{action}</div>}
       </div>
-      <div className="mt-3 space-y-3">{children}</div>
+      {description && <p className="mt-0.5 text-xs leading-relaxed text-pretty text-muted-foreground">{description}</p>}
+      <div className="mt-2.5 space-y-2.5">{children}</div>
     </li>
   );
 }
@@ -884,11 +927,15 @@ function StepCircle({ num, done }: { num: number; done: boolean }) {
   return (
     <span
       className={cn(
-        "absolute left-0 top-0 inline-flex size-6 items-center justify-center rounded-full border bg-background font-mono text-[11px] font-semibold",
-        done ? "border-status-success/50 text-status-success" : "border-border text-muted-foreground"
+        "absolute left-0 top-0.5 inline-flex size-7 items-center justify-center rounded-full border font-mono text-xs font-semibold tabular-nums",
+        done
+          ? "border-brand-border bg-brand-soft text-brand"
+          : "border-border bg-secondary text-foreground"
       )}
     >
-      <span aria-hidden="true" className="inline-flex">{done ? <Check className="size-3.5" /> : num}</span>
+      <span aria-hidden="true" className="inline-flex">
+        {done ? <Check className="size-3.5" strokeWidth={2.5} /> : num}
+      </span>
       <span className="sr-only">{done ? `步骤 ${num} 已完成` : `步骤 ${num}`}</span>
     </span>
   );

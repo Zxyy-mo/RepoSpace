@@ -29,6 +29,7 @@ export function CopyButton({
   disabled = false,
   label = "复制",
   ariaLabel,
+  compact = false,
   className,
   size = "sm"
 }: {
@@ -36,6 +37,7 @@ export function CopyButton({
   disabled?: boolean;
   label?: string;
   ariaLabel?: string;
+  compact?: boolean;
   className?: string;
   size?: "xs" | "sm" | "default" | "icon";
 }) {
@@ -105,7 +107,7 @@ export function CopyButton({
       if (!mountedRef.current || attemptSeq !== attemptSeqRef.current) return;
       setState("idle");
       setStatusMessage("");
-    }, 2000);
+    }, 2200);
   }
 
   const iconClass = size === "xs" ? "size-3 shrink-0" : "size-3.5 shrink-0";
@@ -117,6 +119,11 @@ export function CopyButton({
         type="button"
         variant="outline"
         size={size}
+        className={cn(
+          size === "xs" && "touch-target",
+          compact && "max-sm:h-9 max-sm:min-w-9 max-sm:px-2 max-[380px]:w-9",
+          state === "copied" && "border-status-success/40 text-status-success"
+        )}
         disabled={!canCopy}
         title={!canCopy ? "请先启动服务并显示明文" : undefined}
         onClick={() => void handleCopy()}
@@ -124,21 +131,67 @@ export function CopyButton({
         data-copied={state === "copied" ? "" : undefined}
         data-failed={state === "failed" ? "" : undefined}
       >
-        {state === "copied" ? (
-          <Check aria-hidden="true" className={cn(iconClass, "text-status-success")} />
-        ) : state === "failed" ? (
-          <AlertCircle aria-hidden="true" className={cn(iconClass, "text-status-danger")} />
-        ) : (
-          <Copy aria-hidden="true" className={iconClass} />
+        <span className="relative inline-grid place-items-center" aria-hidden="true">
+          <Copy
+            className={cn(
+              iconClass,
+              "[grid-area:1/1] transition-[opacity,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+              state === "idle" ? "scale-100 opacity-100" : "scale-75 opacity-0"
+            )}
+          />
+          <Check
+            className={cn(
+              iconClass,
+              "[grid-area:1/1] text-status-success transition-[opacity,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+              state === "copied" ? "scale-100 opacity-100" : "scale-75 opacity-0"
+            )}
+          />
+          <AlertCircle
+            className={cn(
+              iconClass,
+              "[grid-area:1/1] text-status-danger transition-[opacity,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+              state === "failed" ? "scale-100 opacity-100" : "scale-75 opacity-0"
+            )}
+          />
+        </span>
+        {size !== "icon" && (
+          <span
+            className={cn(
+              "inline-grid items-center text-center",
+              compact && "max-[380px]:sr-only"
+            )}
+          >
+            <span
+              className={cn(
+                "[grid-area:1/1] transition-opacity duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                state === "idle" ? "opacity-100" : "opacity-0 select-none"
+              )}
+              aria-hidden={state !== "idle"}
+            >
+              {label}
+            </span>
+            <span
+              className={cn(
+                "[grid-area:1/1] transition-opacity duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                state === "copied" ? "opacity-100" : "opacity-0 select-none"
+              )}
+              aria-hidden={state !== "copied"}
+            >
+              已复制
+            </span>
+            <span
+              className={cn(
+                "[grid-area:1/1] transition-opacity duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                state === "failed" ? "opacity-100" : "opacity-0 select-none"
+              )}
+              aria-hidden={state !== "failed"}
+            >
+              失败
+            </span>
+          </span>
         )}
-        {size !== "icon" && <span>{state === "copied" ? "已复制" : state === "failed" ? "失败" : label}</span>}
       </Button>
-      <span
-        role="status"
-        className={cn(
-          "sr-only"
-        )}
-      >
+      <span role="status" className="sr-only">
         {statusMessage}
       </span>
     </span>

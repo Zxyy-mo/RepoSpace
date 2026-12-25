@@ -1,11 +1,12 @@
 import { SELF, env, evictDurableObject, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   computeS256Challenge,
   generateEs256SigningKeyPair,
   resolveCanonicalOrigin,
   signEs256Jwt,
   validateRedirectUri,
+  validateRegistrationRedirects,
   verifyEs256Jwt,
   type AccessTokenClaims,
   type ConnectorAuthMode,
@@ -17,6 +18,9 @@ import type { RelayToRunnerMessage } from "../src/protocol.js";
 import { bytesToBase64Url, sha256Hex } from "../src/security.js";
 
 const ORIGIN = "https://relay.test";
+const CHATGPT = "https://chatgpt.com";
+const CHATGPT_ID = CHATGPT + "/oauth/client.json";
+const CHATGPT_REDIRECT = CHATGPT + "/connector_platform_oauth_redirect";
 const GEMINI = "https://gemini.google.com";
 const EXTRA_ORIGIN = "https://gemini-ui.example";
 const ADMIN_TOKEN = "test-admin-token";
@@ -239,6 +243,7 @@ describe("OAuth discovery and routing", () => {
     const issuer = `${ORIGIN}${oauthPath(id)}`;
     const metadata = {
       issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`,
+      client_id_metadata_document_supported: true,
       registration_endpoint: `${issuer}/register`, revocation_endpoint: `${issuer}/revoke`, jwks_uri: `${ORIGIN}/.well-known/jwks.json`,
       response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
@@ -323,7 +328,7 @@ describe("OAuth discovery and routing", () => {
   it("answers preflight before JWT and runner checks and controls allowed origins", async () => {
     const id = uid();
     await provision(id, "oauth");
-    for (const origin of [GEMINI, EXTRA_ORIGIN]) {
+    for (const origin of [GEMINI, CHATGPT, "https://claude.ai", "https://app.devin.ai", EXTRA_ORIGIN]) {
       const response = await call(mcpPath(id), { method: "OPTIONS", headers: { Origin: origin, Authorization: "Bearer bad" } });
       expect(response.status).toBe(204);
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe(origin);
@@ -336,6 +341,120 @@ describe("OAuth discovery and routing", () => {
     const originless = await call(mcpPath(id), { method: "OPTIONS" });
     expect(originless.status).toBe(204);
     expect(originless.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+});
+
+describe("Public MCP", () => {
+  it("keeps desktop callbacks opt-in and separates them from hosted clients", () => {
+    const callback = "http://127.0.0.1:38121/oauth/callback";
+    expect(validateRegistrationRedirects([callback], {})).toBe(false);
+    expect(validateRegistrationRedirects([callback], { allowLoopback: true })).toBe(true);
+    for (const other of [REDIRECT, CHATGPT_REDIRECT, "https://claude.ai/api/mcp/auth_callback", "https://api.devin.ai/mcp/oauth/callback"]) {
+      expect(validateRegistrationRedirects([callback, other], { allowLoopback: true })).toBe(false);
+      expect(validateRegistrationRedirects([other, callback], { allowLoopback: true })).toBe(false);
+    }
+  });
+
+  it.each([
+    ["Claude", "https://claude.ai/oauth/mcp-oauth-client-metadata", "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/api/mcp/auth_callback"],
+    ["Devin", "https://api.devin.ai/mcp/oauth/client-metadata.json", "https://api.devin.ai/mcp/oauth/document-callback", "https://api.devin.ai/mcp/oauth/callback"]
+  ])("keeps %s metadata and dynamic registrations bound to the correct callbacks", async (name, clientId, callback, dcr) => {
+    const id = uid();
+    await provision(id, "oauth");
+    const client = { client_id: clientId, redirect_uris: [callback] };
+    const dynamic = await register(id, { client_name: name, redirect_uris: [dcr], token_endpoint_auth_method: "none" });
+    expect((await exchange(id, dynamic, await approve(id, dynamic, dcr), dcr)).access_token).toBeTruthy();
+    for (const redirect_uris of [[dcr + "/"], [dcr + "?a=1"], [dcr, REDIRECT], [CHATGPT_REDIRECT, dcr], [dcr.replace(".ai/", ".ai.example/")]]) {
+      expect((await registration(id, { redirect_uris })).status).toBe(400);
+    }
+    expect(validateRedirectUri(dcr)).toBe(false);
+    const metadata = { ...client, client_name: name, token_endpoint_auth_method: "none" };
+    const fetchDoc = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(metadata));
+    try {
+      expect((await call(authorizationUrl(id, clientId, CHATGPT_REDIRECT))).status).toBe(400);
+      if (dcr !== callback) expect((await call(authorizationUrl(id, clientId, dcr))).status).toBe(400);
+      expect(fetchDoc).not.toHaveBeenCalled();
+      fetchDoc.mockResolvedValueOnce(Response.json({ ...metadata, redirect_uris: [REDIRECT] }));
+      expect((await call(authorizationUrl(id, clientId, callback))).status).toBe(400);
+      const tokens = await exchange(id, client, await approve(id, client, callback), callback);
+      expect(decodeClaims(tokens.access_token).client_id).toBe(clientId);
+      expect(fetchDoc).toHaveBeenCalledWith(clientId, expect.objectContaining({ redirect: "manual" }));
+    } finally {
+      fetchDoc.mockRestore();
+    }
+  });
+
+  it("serves two independently revocable clients on one project URL", async () => {
+    const id = uid();
+    await provision(id, "oauth");
+    const gemini = await register(id, { client_name: "Gemini" });
+    const chat = await register(id, {
+      client_name: "ChatGPT", redirect_uris: [CHATGPT_REDIRECT], token_endpoint_auth_method: "none"
+    });
+    const first = await exchange(id, gemini, await approve(id, gemini));
+    const second = await exchange(id, chat, await approve(id, chat, CHATGPT_REDIRECT), CHATGPT_REDIRECT);
+    const check = (access: string, origin: string) => call(mcpPath(id), {
+      method: "HEAD", headers: { Authorization: `Bearer ${access}`, Origin: origin }
+    });
+    const grants = async () => (await (await admin(adminPath(id) + "/oauth")).json<AdminOAuthStatus>()).grants;
+    expect((await grants()).map(g => g.clientName).sort()).toEqual(["ChatGPT", "Gemini"]);
+    expect((await check(first.access_token, GEMINI)).status).toBe(204);
+    expect((await check(second.access_token, CHATGPT)).status).toBe(204);
+    expect(decodeClaims(first.access_token).aud).toBe(decodeClaims(second.access_token).aud);
+    expect((await admin(adminPath(id) + "/oauth-grants/" + decodeClaims(first.access_token).gid, "DELETE")).status).toBe(204);
+    expect((await check(first.access_token, GEMINI)).status).toBe(401);
+    expect((await refresh(id, gemini, first.refresh_token)).status).toBe(400);
+    expect((await check(second.access_token, CHATGPT)).status).toBe(204);
+    expect((await grants()).map(g => g.clientName)).toEqual(["ChatGPT"]);
+    expect((await refresh(id, chat, second.refresh_token)).status).toBe(200);
+  });
+
+  it("accepts only exact ChatGPT callbacks without expanding Google-only registrations", async () => {
+    const id = uid();
+    await provision(id, "oauth");
+    const legacy = "https://chatgpt.com/connector/oauth/cb-9_1";
+    const client = await register(id, { redirect_uris: [legacy] });
+    expect((await call(authorizationUrl(id, client.client_id, CHATGPT_REDIRECT))).status).toBe(400);
+    expect((await call(authorizationUrl(id, client.client_id, legacy))).status).toBe(200);
+    expect(validateRedirectUri(CHATGPT_REDIRECT)).toBe(false);
+    for (const redirect_uris of [[REDIRECT, CHATGPT_REDIRECT], [CHATGPT_REDIRECT + "?next=/"],
+      [CHATGPT_REDIRECT.replace(".com", ".com.example")], [legacy + "/more"], [legacy + "%2fnext"]]) {
+      expect((await registration(id, { redirect_uris })).status).toBe(400);
+    }
+  });
+
+  it("verifies the pinned ChatGPT metadata before granting public-client PKCE access", async () => {
+    const id = uid();
+    await provision(id, "oauth");
+    const client = { client_id: CHATGPT_ID, redirect_uris: [CHATGPT_REDIRECT] };
+    const doc = {
+      ...client, client_name: "ChatGPT", token_endpoint_auth_method: "private_key_jwt",
+      token_endpoint_auth_methods_supported: ["none", "private_key_jwt"]
+    };
+    const fetchDoc = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(doc));
+    try {
+      for (const url of [authorizationUrl(id, "https://unknown.example/client.json", CHATGPT_REDIRECT),
+        authorizationUrl(id, CHATGPT_ID, CHATGPT_REDIRECT).replace("S256", "plain"),
+        authorizationUrl(id, CHATGPT_ID, REDIRECT)]) {
+        expect((await call(url)).status).toBe(400);
+      }
+      expect(fetchDoc).not.toHaveBeenCalled();
+      for (const bad of [{ client_id: CHATGPT_ID + "/" }, { redirect_uris: [REDIRECT] },
+        { token_endpoint_auth_methods_supported: ["private_key_jwt"] }]) {
+        fetchDoc.mockResolvedValueOnce(Response.json({ ...doc, ...bad }));
+        expect((await call(authorizationUrl(id, CHATGPT_ID, CHATGPT_REDIRECT))).status).toBe(400);
+      }
+      fetchDoc.mockResolvedValueOnce(Response.redirect("https://example.com/"));
+      expect((await call(authorizationUrl(id, CHATGPT_ID, CHATGPT_REDIRECT))).status).toBe(400);
+      fetchDoc.mockResolvedValueOnce(Response.json({ ...doc, extra: "x".repeat(16384) }));
+      expect((await call(authorizationUrl(id, CHATGPT_ID, CHATGPT_REDIRECT))).status).toBe(400);
+      const tokens = await exchange(id, client, await approve(id, client, CHATGPT_REDIRECT), CHATGPT_REDIRECT);
+      expect(decodeClaims(tokens.access_token).client_id).toBe(CHATGPT_ID);
+      expect(fetchDoc).toHaveBeenCalledWith(CHATGPT_ID, expect.objectContaining({ redirect: "manual" }));
+      expect((await refresh(id, client, tokens.refresh_token)).status).toBe(200);
+    } finally {
+      fetchDoc.mockRestore();
+    }
   });
 });
 

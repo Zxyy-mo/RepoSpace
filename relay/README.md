@@ -116,14 +116,13 @@ Durable Object storage, not in the deployed code).
 
 Both `RELAY_ADMIN_TOKEN` and `RELAY_ADMIN_PASSWORD` are **Worker-wide** (shared
 by all projects/connectors on this Worker), while each connector receives its
-own isolated `pairingSecret` and project credentials. Use OAuth 2.1 for Gemini
-DevMode or a project's MCP Bearer token for clients in Bearer mode. Keep both
+own isolated `pairingSecret` and project credentials. Use [Public MCP](../docs/13-worker-relay.md#public-mcp) for Gemini, ChatGPT, Claude, Devin and Windsurf with separate OAuth grants. Legacy projects can continue using Bearer mode. Keep both
 administrator credentials out of MCP client configuration.
 
 - Use `RELAY_ADMIN_TOKEN` for scripted Bearer authentication (Studio first-time
   pairing, CLI `start`/`rotate`).
 - Use a different value for `RELAY_ADMIN_PASSWORD`, which authenticates human
-  browser flows (Gemini OAuth consent screen and admin console login). Once
+  browser flows (OAuth consent screen and admin console login). Once
   `RELAY_ADMIN_PASSWORD` is set, browser flows accept only it; existing
   deployments with only `RELAY_ADMIN_TOKEN` fall back to it for compatibility.
 - Set `RELAY_DISABLE_CONSOLE = "true"` in `wrangler.toml` `[vars]` if you do

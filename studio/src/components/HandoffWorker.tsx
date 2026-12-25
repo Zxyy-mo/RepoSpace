@@ -97,10 +97,6 @@ export function HandoffWorker({
 
   const mountedRef = React.useRef(true);
   const seqRef = React.useRef(0);
-  const pathsRef = React.useRef(paths);
-  pathsRef.current = paths;
-  const onChangeRef = React.useRef(onChange);
-  onChangeRef.current = onChange;
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -111,40 +107,16 @@ export function HandoffWorker({
   }, []);
 
   const runScan = React.useCallback(
-    async (autoFillEmpty: boolean) => {
+    async () => {
       const seq = ++seqRef.current;
       setScanning(true);
       setScanError(null);
-      if (autoFillEmpty) setLastActionNote(null);
+      setLastActionNote(null);
 
       try {
         const result = await scanLocalAgents(projectRoot);
         if (!mountedRef.current || seq !== seqRef.current) return;
         setScanResult(result);
-
-        const foundIds = AGENTS.map((item) => item.id).filter((id) => result.agents[id]?.found);
-        if (autoFillEmpty) {
-          const current = pathsRef.current;
-          const next: AgentPaths = { ...current };
-          let filledCount = 0;
-          for (const id of foundIds) {
-            const candidate = result.agents[id]?.path;
-            if (candidate && !current[id]?.trim()) {
-              next[id] = candidate;
-              filledCount += 1;
-            }
-          }
-          if (filledCount > 0) {
-            onChangeRef.current(next);
-            setLastActionNote(
-              `扫描完成：检测到 ${foundIds.length} 个本地 Agent，已自动填入 ${filledCount} 个空白项，核对后保存并重启即可生效。`
-            );
-          } else if (foundIds.length > 0) {
-            setLastActionNote(`扫描完成：检测到 ${foundIds.length} 个本地 Agent，当前已配置项未改动。`);
-          } else {
-            setLastActionNote("扫描完成：暂未在 PATH 或全局 npm/pnpm 目录发现可用的 ACP Agent。");
-          }
-        }
       } catch (error) {
         if (!mountedRef.current || seq !== seqRef.current) return;
         setScanError(error instanceof Error ? error.message : "扫描本机 Agent 失败");
@@ -162,10 +134,11 @@ export function HandoffWorker({
     setScanResult(null);
     setScanError(null);
     setLastActionNote(null);
-    void runScan(false);
+    void runScan();
   }, [runScan]);
 
   function setAgentPath(id: AgentId, value: string) {
+    setLastActionNote(null);
     const next: AgentPaths = { ...paths };
     if (value) next[id] = value;
     else delete next[id];
@@ -191,21 +164,21 @@ export function HandoffWorker({
     }
   }
 
-  function applyAllDiscovered(overwriteExisting: boolean) {
+  function applyAllDiscovered() {
     if (!scanResult) return;
     const next: AgentPaths = { ...paths };
     let changed = 0;
     for (const { id } of AGENTS) {
       const discovered = scanResult.agents[id]?.path;
       if (!discovered) continue;
-      if (!paths[id]?.trim() || (overwriteExisting && !samePath(paths[id], discovered))) {
+      if (!paths[id]?.trim()) {
         next[id] = discovered;
         changed += 1;
       }
     }
     if (changed > 0) {
       onChange(next);
-      setLastActionNote(`已填充 ${changed} 个扫描到的受信任路径，请核对后保存并重启生效。`);
+      setLastActionNote(`已填入 ${changed} 个路径。请核对后保存并重启服务。`);
     }
   }
 
@@ -218,26 +191,28 @@ export function HandoffWorker({
     : 0;
 
   return (
-    <div className="mt-4 overflow-hidden rounded-[10px] border border-border bg-card">
+    <div className="mt-4 overflow-hidden rounded-xl border border-border bg-secondary/20">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-muted/35 px-4 py-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-secondary/35 px-4 py-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground/80 shadow-xs"
+            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground/80"
           >
             <Bot className="size-3.5" />
           </span>
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">本地 Agent Worker</h3>
+              <h3 className="text-sm font-semibold tracking-tight text-foreground">执行任务的本地 Agent</h3>
               <Badge variant={configuredCount > 0 ? "success" : "outline"} className="tabular-nums">
                 <StatusDot tone={configuredCount > 0 ? "success" : "neutral"} />
-                {configuredCount > 0 ? `已启用 ${configuredCount} / ${AGENTS.length}` : "未配置"}
+                {configuredCount > 0 ? `已配置 ${configuredCount} / ${AGENTS.length}` : "未配置"}
               </Badge>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              直接复用本机已安装的 Antigravity / Claude Code / Codex（自动绕开 <code className="font-mono">.cmd</code> 垫片，无需额外装 1 GB 适配器），保存并启动后生效；审批统一在「任务审批」标签页处理。
+              {configuredCount === 0
+                ? "填入已安装的 Agent 路径，保存并启动服务后即可委派任务。"
+                : "在「任务审批」中查看进度和处理请求。项目或 Agent 已允许的操作可能直接执行。"}
             </p>
           </div>
         </div>
@@ -249,7 +224,7 @@ export function HandoffWorker({
               variant="default"
               size="xs"
               disabled={scanning}
-              onClick={() => applyAllDiscovered(false)}
+              onClick={applyAllDiscovered}
             >
               <Sparkles className="size-3" aria-hidden="true" />
               <span>一键填入 ({fillableEmptyCount})</span>
@@ -260,7 +235,7 @@ export function HandoffWorker({
             variant="secondary"
             size="xs"
             disabled={scanning}
-            onClick={() => void runScan(true)}
+            onClick={() => void runScan()}
           >
             {scanning ? (
               <RefreshCw className="size-3 animate-spin" aria-hidden="true" />
@@ -288,12 +263,12 @@ export function HandoffWorker({
       )}
 
       {!scanError && (lastActionNote || (scanResult && foundTotalCount > 0 && fillableEmptyCount > 0)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/15 px-4 py-2 text-xs text-muted-foreground">
           <div className="flex min-w-0 items-center gap-1.5">
             <CheckCircle2 className="size-3.5 shrink-0 text-status-success" aria-hidden="true" />
             <span className="min-w-0">
               {lastActionNote ??
-                `本机检测到 ${foundTotalCount} 个可用 Agent，点击「一键填入」或单项填入即可快速配置。`}
+                `检测到 ${foundTotalCount} 个本地 Agent。选择要填入的路径，留空的 Agent 不会启用。`}
             </span>
           </div>
         </div>
@@ -312,11 +287,7 @@ export function HandoffWorker({
             (candidate) => !samePath(candidate, trimmed) && !samePath(candidate, discovered?.path)
           );
 
-          const dotTone = shimWarning
-            ? "warning"
-            : trimmed
-              ? "success"
-              : "neutral";
+          const dotTone = shimWarning ? "warning" : trimmed ? "success" : "neutral";
 
           return (
             <div key={agent.id} className="space-y-2 px-4 py-3.5 transition-colors hover:bg-hover/35">
@@ -324,13 +295,16 @@ export function HandoffWorker({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <StatusDot tone={dotTone} />
-                  <Label htmlFor={`agent-${agent.id}`} className="mb-0 cursor-pointer text-xs font-semibold text-foreground">
+                  <Label
+                    htmlFor={`agent-${agent.id}`}
+                    className="mb-0 cursor-pointer text-xs font-semibold text-foreground"
+                  >
                     {agent.label}
                   </Label>
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     {agent.id}
                   </code>
-                  <span className="hidden text-[11px] text-muted-foreground sm:inline">{agent.subtitle}</span>
+                  <span className="hidden text-xs text-muted-foreground sm:inline">{agent.subtitle}</span>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -351,9 +325,7 @@ export function HandoffWorker({
                       onClick={() => setAgentPath(agent.id, discovered.path!)}
                     >
                       <Sparkles className="size-3" aria-hidden="true" />
-                      <span>
-                        填入{discovered.source ? ` (${SOURCE_LABELS[discovered.source]})` : ""}
-                      </span>
+                      <span>填入{discovered.source ? ` (${SOURCE_LABELS[discovered.source]})` : ""}</span>
                     </Button>
                   ) : scanResult ? (
                     <Badge variant="outline">未检测到</Badge>
@@ -371,7 +343,7 @@ export function HandoffWorker({
                     value={value}
                     placeholder={agent.placeholder}
                     className={cn(
-                      "h-8 font-mono text-xs",
+                      "font-mono text-xs",
                       trimmed && "pr-8",
                       shimWarning && "border-status-warning focus-visible:ring-status-warning"
                     )}
@@ -383,7 +355,7 @@ export function HandoffWorker({
                       aria-label={`清空 ${agent.label}`}
                       title="清空路径"
                       onClick={() => setAgentPath(agent.id, "")}
-                      className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground cursor-pointer"
+                      className="touch-target absolute right-1.5 inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <X className="size-3.5" aria-hidden="true" />
                     </button>
@@ -393,21 +365,22 @@ export function HandoffWorker({
                   <Button
                     type="button"
                     variant="outline"
-                    size="xs"
+                    size="default"
+                    loading={pickingAgent === agent.id}
                     disabled={pickingAgent !== null}
                     onClick={() => void handlePickAgentFile(agent.id)}
-                    className="h-8 shrink-0 px-2.5"
+                    className="shrink-0"
                     title="从系统文件管理器选择可执行文件"
                   >
-                    <FolderOpen className="size-3.5" aria-hidden="true" />
-                    <span>{pickingAgent === agent.id ? "选择中..." : "浏览"}</span>
+                    {pickingAgent !== agent.id && <FolderOpen className="size-3.5" aria-hidden="true" />}
+                    <span>{pickingAgent === agent.id ? "选择中…" : "浏览"}</span>
                   </Button>
                 )}
               </div>
 
               {/* Contextual guidance / suggestions */}
               {shimWarning && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-status-warning">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-status-warning">
                   <span className="flex items-center gap-1.5">
                     <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                     不支持 .cmd / .bat 包装脚本，请使用真实 .exe 或 dist/index.js 入口。
@@ -426,7 +399,7 @@ export function HandoffWorker({
               )}
 
               {!shimWarning && differsFromDiscovered && discovered?.path && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     扫描发现：
                     <code className="ml-1 font-mono text-foreground">{discovered.path}</code>
@@ -443,21 +416,21 @@ export function HandoffWorker({
               )}
 
               {!trimmed && discovered?.found && discovered.path && (
-                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span className="shrink-0">本机已发现：</span>
                   <code className="min-w-0 truncate font-mono text-foreground/85">{discovered.path}</code>
                 </div>
               )}
 
               {extraCandidates.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   <span>其他候选：</span>
                   {extraCandidates.map((candidate) => (
                     <button
                       key={candidate}
                       type="button"
                       onClick={() => setAgentPath(agent.id, candidate)}
-                      className="max-w-full truncate rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground/80 transition-colors hover:bg-hover cursor-pointer"
+                      className="max-w-full cursor-pointer truncate rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs text-foreground/80 transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       title={candidate}
                     >
                       {candidate}
@@ -467,17 +440,15 @@ export function HandoffWorker({
               )}
 
               {agent.permissionNote && (trimmed || discovered?.found) && (
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  {agent.permissionNote}
-                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{agent.permissionNote}</p>
               )}
 
               {!trimmed && scanResult && !discovered?.found && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>{agent.missingHint}</span>
                   {agent.installCommand && (
                     <div className="flex items-center gap-1.5">
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground/85">
                         {agent.installCommand}
                       </code>
                       <CopyButton value={agent.installCommand} label="复制" size="xs" />

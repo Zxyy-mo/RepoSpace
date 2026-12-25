@@ -3,6 +3,7 @@ import {
   buildAuthorizationServerMetadata,
   buildProtectedResourceMetadata,
   buildRedirectResponse,
+  METADATA_CLIENTS,
   computeS256Challenge,
   connectorIssuer,
   connectorResource,
@@ -18,6 +19,7 @@ import {
   renderOAuthErrorHtml,
   resolveCanonicalOrigin,
   validateRedirectUri,
+  validateRegistrationRedirects,
   verifyEs256Jwt,
   type AccessTokenClaims,
   type ConnectorAuthMode,
@@ -380,7 +382,7 @@ export class ConnectorOAuth {
   private async register(request: Request, context: OAuthContext): Promise<Response> {
     const body = await readJsonObject(request);
     const redirectUris = readRedirectUris(body.redirect_uris);
-    if (!redirectUris.every((uri) => validateRedirectUri(uri, { allowLoopback: this.allowLoopback, allowVertex: this.allowVertex }))) {
+    if (!validateRegistrationRedirects(redirectUris, { allowLoopback: this.allowLoopback, allowVertex: this.allowVertex })) {
       throw new OAuthError(400, "invalid_redirect_uri", "Invalid redirect URI.");
     }
     const grantTypes = body.grant_types === undefined ? GRANT_TYPES : body.grant_types;
@@ -439,6 +441,9 @@ export class ConnectorOAuth {
   }
 
   private async authenticateClient(request: Request, form: Record<string, string>, context: OAuthContext): Promise<ClientRow> {
+    if (form.client_assertion !== undefined || form.client_assertion_type !== undefined) {
+      throw new OAuthError(401, "invalid_client", "Client assertions are not supported.");
+    }
     const { clientId, clientSecret } = extractClientCredentials(request, form);
     const client = this.findClient(clientId, context);
     const suppliedHash = clientSecret === undefined ? null : await sha256Hex(clientSecret);
@@ -463,21 +468,35 @@ export class ConnectorOAuth {
 
   private async beginAuthorization(request: Request, context: OAuthContext): Promise<Response> {
     const query = parseQueryParamsStrict(new URL(request.url), GUARDED_AUTH_PARAMS);
-    const client = this.findClient(query.get("client_id"), context);
+    const clientId = query.get("client_id");
     const redirectUri = query.get("redirect_uri") ?? "";
-    const state = query.get("state") ?? undefined;
-    if (!client || !validateRedirectUri(redirectUri, {
-      allowLoopback: this.allowLoopback,
-      allowVertex: this.allowVertex || Boolean(client.allow_vertex_pattern),
-      explicitExactUris: client.allow_google_patterns ? undefined : JSON.parse(client.redirect_uris_json) as string[]
-    })) {
-      throw new OAuthError(400, "invalid_request", "Unknown client or invalid redirect URI.");
-    }
     const challenge = query.get("code_challenge") ?? "";
     if (query.get("response_type") !== "code" || query.get("code_challenge_method") !== "S256" || !isValidPkceChallenge(challenge)) {
       throw new OAuthError(400, "invalid_request", "Authorization requires response type code and S256 PKCE.");
     }
     this.checkResource(query.get("resource"), context);
+    const pinned = METADATA_CLIENTS.find(provider => provider.id === clientId);
+    if (pinned) {
+      if (redirectUri !== pinned.redirect) {
+        throw new OAuthError(400, "invalid_request", "Invalid redirect URI.");
+      }
+      await verifyClientMetadata(pinned);
+      if (!this.isCurrentGeneration(context.generation)) return this.notProvisioned();
+      this.storage.sql.exec(`
+        INSERT OR IGNORE INTO oauth_clients (client_id, client_name, redirect_uris_json,
+          token_endpoint_auth_method, auth_generation, created_at) VALUES (?, ?, ?, 'none', ?, ?)`,
+        pinned.id, pinned.name, JSON.stringify([pinned.redirect]), context.generation, Date.now()
+      );
+    }
+    const client = this.findClient(clientId, context);
+    const state = query.get("state") ?? undefined;
+    if (!client || !validateRedirectUri(redirectUri, {
+      allowLoopback: this.allowLoopback && !client.allow_google_patterns,
+      allowVertex: this.allowVertex || Boolean(client.allow_vertex_pattern),
+      explicitExactUris: client.allow_google_patterns ? undefined : JSON.parse(client.redirect_uris_json) as string[]
+    })) {
+      throw new OAuthError(400, "invalid_request", "Unknown client or invalid redirect URI.");
+    }
     const scope = query.get("scope") ?? "mcp";
     if (!isScopeSubset(scope, "mcp")) {
       return buildRedirectResponse(redirectUri, { error: "invalid_scope", state, iss: context.issuer });
@@ -775,6 +794,31 @@ function matchesContext(row: { auth_generation: string; issuer: string; resource
 
 function contains<T extends string>(allowed: readonly T[], value: unknown): value is T {
   return allowed.some((candidate) => candidate === value);
+}
+
+// Pinned CIMD only. A client-supplied URL must never become a Worker fetch target.
+// ChatGPT supports public-client token exchange with S256 even when its preferred
+// authentication method is private_key_jwt. Require explicit support for none.
+async function verifyClientMetadata(provider: typeof METADATA_CLIENTS[number]): Promise<void> {
+  try {
+    const response = await fetch(provider.id, {
+      redirect: "manual", signal: AbortSignal.timeout(5000), headers: { Accept: "application/json" }
+    });
+    if (response.status === 200 && /^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+      const doc = await readJsonObject(response);
+      const methods = doc.token_endpoint_auth_methods_supported;
+      if (doc.client_id === provider.id && doc.client_name === provider.name &&
+          readRedirectUris(doc.redirect_uris).includes(provider.redirect) &&
+          (Array.isArray(methods) ? methods.includes("none") : doc.token_endpoint_auth_method === "none")) {
+        return;
+      }
+    } else {
+      await response.body?.cancel();
+    }
+  } catch {
+    // Do not leak network errors or accept a stale document when verification fails.
+  }
+  throw new OAuthError(400, "invalid_client", `Could not verify ${provider.name} client metadata. Retry or use dynamic registration.`);
 }
 
 function isScopeSubset(scope: string, grantedScope: string): boolean {
