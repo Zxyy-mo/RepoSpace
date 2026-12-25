@@ -35,5 +35,8 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit
           npm ci --prefix studio --ignore-scripts --no-audit
+          npm ci --prefix relay/console --ignore-scripts --no-audit
           npm pack
+      - if: env.PUBLISHED != 'true' && matrix.account == 'builtin'
+        run: npm test -- test/workspaceEdit.test.ts test/windowsStudioAcl.test.ts
       - run: ./scripts/windows_accounts.ps1 -Account ${{ matrix.account }} -Published:($env:PUBLISHED -eq 'true')

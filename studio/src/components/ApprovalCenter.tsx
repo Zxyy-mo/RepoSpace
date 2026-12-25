@@ -447,7 +447,7 @@ export function ApprovalCenter({
               tone={state?.online ? "success" : "warning"}
               className={state?.online ? "ring-[3px] ring-status-success/20" : undefined}
             />
-            {state?.online ? "Worker 在线" : "等待 Worker 心跳"}
+            {state?.online ? "本地执行服务在线" : "等待本地执行服务连接"}
           </span>
         )}
       </header>
@@ -463,8 +463,7 @@ export function ApprovalCenter({
             </Button>
           }
         >
-          要把编码或测试交给 Codex、Claude Code 或 Antigravity，请先安装相应工具，再到模式配置中选择「沙箱与本地
-          Agent」并指定路径。
+          要把编码或测试交给 Codex、Claude Code 或 Antigravity，请先安装相应工具，再到「模式配置」中选择「委派给本地 Agent」并指定路径。
         </EmptyState>
       ) : !running ? (
         <Alert variant="info">服务未运行。启动服务后，本地 Agent 的任务和审批请求会显示在这里。</Alert>
@@ -483,8 +482,8 @@ export function ApprovalCenter({
                     自动允许修改工作区内的文件
                   </div>
                   <p className="text-xs leading-relaxed text-muted-foreground">
-                    开启后，工作区内的普通文件编辑自动放行；执行命令、删除、移动、联网以及工作区外、
-                    <code className="font-mono">.git</code> 或敏感文件仍会询问。
+                    开启后，Studio 会自动批准 Agent 发来的工作区普通文件编辑请求。执行命令、删除、移动、联网和访问敏感路径等请求仍需审批。
+                    Agent 自身已放行的操作可能不会向 Studio 请求审批。
                   </p>
                 </div>
                 <Switch

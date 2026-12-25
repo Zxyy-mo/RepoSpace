@@ -12,13 +12,28 @@ import { Alert, Badge, Button } from "./ui";
 const operationLabel = { create: "新增", modify: "修改", delete: "删除" };
 const changeStatus = { applied: "已保存", interrupted: "部分文件需处理", rolled_back: "已恢复" };
 
-export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
+export function WorkspaceEditHistory({ projectId, directMode }: { projectId: string; directMode: boolean }) {
+  const [hasPriorEdits, setHasPriorEdits] = React.useState(false);
   const [history, setHistory] = React.useState<WorkspaceChange[]>();
   const [detail, setDetail] = React.useState<WorkspaceChangeDetail>();
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [undoId, setUndoId] = React.useState<string>();
   const [confirmation, setConfirmation] = React.useState(false);
+
+  // Keep old batches accessible after changing modes without showing an empty
+  // direct-edit control in every read-only and agent project.
+  React.useEffect(() => {
+    if (directMode) return;
+    let current = true;
+    void listWorkspaceEdits(projectId).then(
+      result => { if (current) setHasPriorEdits(result.history.length > 0); },
+      () => { if (current) setHasPriorEdits(true); }
+    );
+    return () => { current = false; };
+  }, [directMode, projectId]);
+
+  if (!directMode && !hasPriorEdits) return null;
 
   async function perform(action: () => Promise<void>) {
     setPending(true);
@@ -52,8 +67,11 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
           ) : (
             <History aria-hidden="true" className="size-3.5" />
           ))}
-        {history ? "刷新变更记录" : "查看变更记录"}
+        {history ? "刷新直改记录" : directMode ? "查看直改记录" : "查看以往的直改记录"}
       </Button>
+      {history && (
+        <p className="text-xs text-muted-foreground">仅记录通过工作区直改工具写入的变更。本地 Agent 和手动编辑的改动请在版本控制中检查。</p>
+      )}
       {error && (
         <Alert role="alert" variant="destructive">
           {error}
@@ -61,7 +79,7 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
       )}
       {history?.length === 0 && (
         <p role="status" className="rounded-lg border border-border/70 bg-secondary/40 px-3.5 py-2.5 text-xs text-muted-foreground">
-          暂无最近变更。
+          暂无工作区直改记录。
         </p>
       )}
       {history && history.length > 0 && (

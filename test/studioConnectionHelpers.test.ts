@@ -6,6 +6,7 @@ import {
   cliStartGuidanceCommand,
   countAuditCallsSinceStart,
   deriveProjectName,
+  directEditUnavailableReason,
   extraComponentRequirement,
   firstPromptsForProject,
   isOAuthRelaySession,
@@ -14,12 +15,14 @@ import {
   parseStaticRedirectUris,
   windsurfPublicConfig,
   publicOAuthStageSummary,
+  publicRelayAccess,
   safetyBadgeVariant,
   safetyScopeSummary,
   setupNextStepHint
 } from "../studio/src/lib/connection.js";
 import {
   CLIENT_PRESETS,
+  SAFETY_MODES,
   CLIENT_PRESET_SETTINGS,
   PRIMARY_CLIENT_PRESETS,
   enforcePresetTransport,
@@ -35,6 +38,42 @@ import {
 } from "../studio/src/lib/presets.js";
 
 describe("Studio connection & onboarding helpers", () => {
+  it("checks the actual connector and authorized modes before asking for a Worker token", () => {
+    const saved = {
+      hasRelayState: true, savedRelayBaseUrl: "https://relay.example", savedRelayConnectorId: "demo",
+      publicRelayRenewal: { "workspace-direct-edit": "capabilities" as const }
+    };
+    const form = {
+      relayBaseUrl: "https://relay.example/", relayConnectorId: "", relayAdminToken: "  ",
+      safetyMode: "workspace-direct-edit" as const
+    };
+    expect(publicRelayAccess(saved, form)).toMatchObject({ action: "capabilities", renew: true, needsToken: true });
+    expect(publicRelayAccess(saved, { ...form, relayAdminToken: "once" })).toMatchObject({ renew: true, needsToken: false });
+    for (const safetyMode of ["read-only-strict", "read-only-sandbox", "sandbox-plus-handoff"] as const) {
+      expect(publicRelayAccess(saved, { ...form, relayConnectorId: "demo", safetyMode }))
+        .toMatchObject({ action: "reuse", renew: false, needsToken: false });
+    }
+    expect(publicRelayAccess(saved, { ...form, relayConnectorId: "other" }))
+      .toMatchObject({ action: "pair", renew: false, needsToken: true });
+    const fromEnv = { ...saved, relayAdminTokenOrigin: saved.savedRelayBaseUrl };
+    expect(publicRelayAccess(fromEnv, form)).toMatchObject({ renew: true, needsToken: false, useEnvironment: true });
+    expect(publicRelayAccess(fromEnv, { ...form, relayBaseUrl: "https://other.example" }))
+      .toMatchObject({ action: "pair", needsToken: true, useEnvironment: false });
+    expect(publicRelayAccess({ hasRelayState: false }, form)).toMatchObject({ action: "pair", needsToken: true });
+    expect(publicRelayAccess(null, form)).toMatchObject({ action: "unknown", needsToken: false });
+  });
+
+  it("waits for Windows directory inspection and enables direct edit on supported projects", () => {
+    expect(directEditUnavailableReason("win32")).toContain("检测");
+    expect(directEditUnavailableReason("win32", false)).toContain("NTFS");
+    expect(directEditUnavailableReason("win32", false)).not.toContain("Python");
+    expect(directEditUnavailableReason("win32", true)).toBeUndefined();
+    expect(directEditUnavailableReason("linux", false)).toContain("当前目录");
+    expect(directEditUnavailableReason("darwin", true)).toBeUndefined();
+    expect(directEditUnavailableReason("linux")).toBeUndefined();
+    expect(directEditUnavailableReason(undefined, false)).toBeTruthy();
+  });
+
   it("detects isolated sample project paths and derives project names dynamically", () => {
     expect(isSampleProjectPath("/tmp/home/.repospace/samples/first-project-ab12")).toBe(true);
     expect(isSampleProjectPath("C:\\Users\\demo\\.repospace\\samples\\first-project\\")).toBe(true);
@@ -54,6 +93,23 @@ describe("Studio connection & onboarding helpers", () => {
     const samplePrompts = firstPromptsForProject("/tmp/home/.repospace/samples/first-project-1234");
     expect(samplePrompts[0]?.prompt).toContain("note.txt");
     expect(samplePrompts.map((item) => item.prompt)).toContain("这个项目从哪里启动？请引用文件路径和行号。");
+  });
+
+  it("distinguishes direct MCP writes from local agent tasks in the picker and read-only checks", () => {
+    const direct = SAFETY_MODES.find(item => item.id === "workspace-direct-edit")!;
+    const agent = SAFETY_MODES.find(item => item.id === "sandbox-plus-handoff")!;
+    expect(direct.title).toBe("工作区直改");
+    expect(direct.description).toMatch(/MCP.*删除.*无需安装本地 Agent/);
+    expect(agent.title).toContain("本地 Agent");
+    expect(agent.badge).toContain("按策略审批");
+    for (const root of ["/tmp/app", "/tmp/.repospace/samples/first-project-abc"]) {
+      const directCheck = firstPromptsForProject(root, direct.id).at(-1)!;
+      expect(directCheck.prompt).toContain("hostWrite");
+      expect(directCheck.prompt).toContain("不要修改文件");
+      const agentCheck = firstPromptsForProject(root, agent.id).at(-1)!;
+      expect(agentCheck.prompt).toContain("codexHandoff.providers");
+      expect(agentCheck.prompt).toContain("不要创建任务");
+    }
   });
 
   it("isolates the live counter by process and falls back to current-session audit timestamps only", () => {
@@ -271,7 +327,8 @@ describe("Studio connection & onboarding helpers", () => {
 
     const publicStrictHint = setupNextStepHint("public", "read-only-strict");
     expect(publicStrictHint).toContain("Worker Relay");
-    expect(publicStrictHint).toContain("npm run relay:deploy");
+    expect(publicStrictHint).toContain("部署步骤");
+    expect(publicStrictHint).not.toMatch(/源码|npm run/);
     expect(publicStrictHint).toContain("仅保存项目");
 
     const publicDirectHint = setupNextStepHint("public", "workspace-direct-edit");

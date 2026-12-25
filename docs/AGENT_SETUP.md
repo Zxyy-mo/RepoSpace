@@ -102,14 +102,14 @@ npx repospace@0.5.1
 npx -- repospace@0.5.1 studio --env-file /path/to/private-studio.env
 ```
 
-> Note: When running from a transient `_npx` cache path, Studio disables `stdio` export and recommends hosted Streamable HTTP mode (or a stable global install). Worker Relay deployment (`npm run relay:deploy`) requires the source repository.
+> When running from a transient `_npx` cache path, Studio disables `stdio` export and recommends hosted Streamable HTTP mode (or a stable global install). Check `repospace relay deploy --help` for deployment support. The published 0.5.1 package predates that command.
 
 Then guide the user through the 3-step verification in Studio:
 
 1. **Create an isolated sample project**: Click **Try Sample Project** (`试用隔离示例`) in Studio to copy `examples/first-project/note.txt` into `~/.repospace/samples/first-project-*` under **Strict Read-Only** (`极致只读`) and **Loopback only (`127.0.0.1`)**.
 2. **Connect a client (human confirms credentials — Studio supports 3 modes)**:
    - **Shortest path — Local MCP (`local-cli`)**: Select **Local**, click **Reveal secrets** (`显示明文`) in Studio, export `REPOSPACE_MCP_TOKEN_<port>` in your own shell, and apply the generated client snippet only after reviewing it.
-   - **Public MCP (`public`, source checkout)** — use one project URL and separate OAuth grants for eligible Gemini, ChatGPT, Claude, Devin, Windsurf (via local proxy), and compatible clients. Requires an explicitly approved, self-hosted Cloudflare Worker Relay (`npm run relay:deploy` from the source repository — see [docs/13-worker-relay.md](docs/13-worker-relay.md)).
+   - **Public MCP (`public`)** — use one project URL and separate OAuth grants for eligible Gemini, ChatGPT, Claude, Devin, Windsurf (via local proxy), and compatible clients. Requires an explicitly approved, self-hosted Cloudflare Worker Relay. Use the deployment guide in Studio and [docs/13-worker-relay.md](docs/13-worker-relay.md).
    - **Extension (`gemini-superassistant`) — Gemini Web without DevMode**: Select **Extension**, review the third-party Chrome extension permissions before installing, click **Write config file** (`一键写入配置文件`) first, run the unlocked `2B` proxy command in a second terminal, insert **MCP Instructions** in a new Gemini chat, and click **Run** manually after inspecting the tool path.
    - **Advanced CLI-only transports**: External reverse proxies (`--tunnel external --public-base-url`), Cloudflare Quick Tunnel (`--tunnel cloudflare`), and remote static Bearer relays (`--tunnel worker-relay --relay-auth-mode bearer`) are CLI-only paths (see [docs/11-linux-server-tunnel.md](docs/11-linux-server-tunnel.md)) and still require explicit human approval before enabling any public exposure.
 3. **Verify real behavior (not just "Studio opened")**:

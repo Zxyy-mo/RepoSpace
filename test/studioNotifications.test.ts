@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { execFile } from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,7 +8,7 @@ import { TaskNotifications } from "../src/studio/taskNotifications.js";
 import { startStudioServer } from "../src/studio/studioServer.js";
 import { readRuntimeConfigIfExists } from "../src/control/bridgeController.js";
 import { scanCodexTasks, type CodexTask } from "../src/codexHandoff/taskStore.js";
-import { testConfig } from "./helpers.js";
+import { privateFixture, testConfig } from "./helpers.js";
 
 vi.mock("../src/control/bridgeController.js", { spy: true });
 vi.mock("../src/codexHandoff/taskStore.js", { spy: true });
@@ -43,7 +42,7 @@ it("monitors all enabled projects without a tab and emits each redacted transiti
   const registry = new StudioProjectRegistry();
   const projects = ["alpha", "beta", "disabled"].map(id => ({ id, name: id, projectRoot: id }));
   vi.spyOn(registry, "list").mockResolvedValue(projects as Awaited<ReturnType<typeof registry.list>>);
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-monitor-"));
+  const dir = await privateFixture("studio-monitor-");
   vi.spyOn(registry, "ensureRegistryDir").mockResolvedValue(dir);
   vi.mocked(readRuntimeConfigIfExists).mockImplementation(async root => testConfig(root, {
     safetyMode: "sandbox-plus-handoff", codexHandoff: { enabled: root !== "disabled", taskTimeoutMs: 80000 }
@@ -95,7 +94,7 @@ it("monitors all enabled projects without a tab and emits each redacted transiti
 
 it("protects notification APIs, persists opt-in across restarts, and tests without toggling settings", async () => {
   vi.mocked(sendOsNotification).mockImplementation(() => {});
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-notify-api-"));
+  const dir = await privateFixture("studio-notify-api-");
   const options = { port: 0, registryPath: path.join(dir, "studio-projects.json"), bootstrapToken: "test" };
   let studio = await startStudioServer(options);
   const api = (route: string, method = "GET", body?: unknown) => fetch(studio.url + "/api/notifications/" + route, {

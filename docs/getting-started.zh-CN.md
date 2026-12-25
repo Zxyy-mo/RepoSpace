@@ -36,7 +36,7 @@ npx repospace@0.5.1
 
 **保留这个窗口**，下文叫它「窗口 A」。看到 `Local URL (auto sign-in)` 后，浏览器通常会自动打开 Studio。
 
-> **从源码启动或部署 Worker Relay**：在 GitHub 首页点 **Code → Download ZIP**，解压后找到同时包含 `package.json`、`start.cmd`、`start.sh` 的**程序目录**。按上表的方法在该目录打开终端，用 `npm run up` 代替上面的命令，或在 Windows 双击 `start.cmd`。如果已经用 npx 启动了 Studio，不要再启动一次。
+> **从源码启动** 可在 GitHub 首页点 **Code → Download ZIP**，解压后找到同时包含 `package.json`、`start.cmd`、`start.sh` 的**程序目录**。在该目录打开终端，运行 `npm run up`，或在 Windows 双击 `start.cmd`。如果已经用 npx 启动了 Studio，不需要再启动一次。
 
 **如果页面没打开**，把窗口 A 中 `Local URL (auto sign-in)` 后面的完整链接复制到浏览器。它只能使用一次，5 分钟内有效。若链接失效，打开同一窗口的 `Direct URL`，将这次启动打印的 `Access Token` 粘到「本地访问 Token」。这些信息只在本机使用，不要发给 AI 或贴到截图里。
 
@@ -88,7 +88,7 @@ http://localhost:3006/mcp
 
 ## 5. 让 Gemini 读两次文件
 
-在 Gemini 新开对话。**用扩展的读者**，先点输入框附近的 **MCP**，用 **Insert** 或附件按钮添加工具使用说明。看到输入框里出现 **MCP Instructions** 后，和下面的问题一起发送。用 Gemini DevMode 的读者只需用 `@` 选中项目。
+在 Gemini 新开对话。使用 Chrome 扩展时，点输入框附近的 **MCP**，用 **Insert** 或附件按钮添加工具说明。看到 **MCP Instructions** 后，和下面的问题一起发送。使用 Gemini 自定义 MCP 应用时，输入 `@` 选中已连接的项目。
 
 > 请调用 read_file 读取项目根目录的 note.txt，原样返回文件里的那一行。如果没有读到，请直接告诉我，不要猜。
 
@@ -112,10 +112,10 @@ http://localhost:3006/mcp
 
 **Public MCP** 让多个客户端使用同一个项目地址。需要支持自定义 MCP 的账号和自己管理的 Cloudflare Worker。无需运行窗口 B 的代理。
 
-1. **部署或更新中继。** 在源码目录运行 `npm run up` 启动本分支的 Studio。另开终端，按[部署说明](13-worker-relay.md#deploying-the-worker)部署本分支 Worker。升级已有部署时保留原地址、密钥与部署参数。需要 Windsurf 时加上 `--desktop-oauth`，例如 `npm run relay:deploy -- --desktop-oauth`。这会为整个 Worker 允许本机 IP 回调，仅使用网页客户端时可以保持关闭。
+1. **部署或更新中继。** 在 Studio 展开 Cloudflare 部署步骤。需要 Windsurf 时先勾选对应选项，这会为整个 Worker 允许本机 IP 回调。Windows 用户点击「打开部署终端」，其他平台复制命令运行。按[部署说明](13-worker-relay.md#deploying-the-worker)完成登录和部署。升级已有部署时保留原地址、密钥与部署参数。
 2. **选择 Public。** 选练习目录，保持极致只读，填入 Worker 的 HTTPS 源地址。确认域名属于自己后，用 `RELAY_ADMIN_TOKEN` 在 Studio 首次配对。暂时没有中继可以仅保存项目。
 3. **复制项目地址。** 启动后只复制「快速接入」里的 `https://…/mcp/<项目标识>`。请勿把管理令牌、密码或 Studio 登录链接填入 AI 客户端。
-4. **分别添加客户端。** [Gemini 自定义应用](https://support.google.com/gemini/answer/17209137)中粘贴地址，使用动态注册。[ChatGPT 自定义 MCP](https://developers.openai.com/api/docs/guides/custom-mcp-server)中使用同一地址，选择 OAuth。可使用 ChatGPT 的客户端元数据文档或动态注册。切换教程不需要重启服务。
+4. **分别添加客户端。** 在 [Gemini 网页版](https://support.google.com/gemini/answer/17209137)打开「设置 → 关联应用 → 自定义应用」，把完整的项目地址填入 **MCP Server URL**，高级设置留空。要检查工具参数和请求日志，可以在 [DevMode](https://developers.google.com/connected-apps/mcp/dev-mode/usage) 选中此应用。[ChatGPT 自定义 MCP](https://developers.openai.com/api/docs/guides/custom-mcp-server) 使用同一地址，选择 OAuth。切换教程不需要重启服务。
 5. **逐个授权。** 核对项目、回调地址及自己的 Worker 域名后，只在 Worker 授权页输入 `RELAY_ADMIN_PASSWORD`。分别要求已接入的客户端调用 `read_file` 读取 `note.txt`，核对真实内容。项目权限对所有获准客户端生效。
 6. **按需断开。** 在「快速接入」查看授权记录并逐条撤销。停止项目会中断所有客户端的访问，已授予的权限仍需单独撤销。
 
@@ -127,7 +127,16 @@ http://localhost:3006/mcp
 - **[Devin 云端](https://docs.devin.ai/work-with-devin/mcp)** 在 Customize → MCPs 添加 HTTP 服务，选择 OAuth，保存后点击 Connect。
 - **Windsurf** 在 Studio「快速接入」选择 Windsurf，将配置中的 repospace 条目合并到编辑器 MCP 配置的 mcpServers 中。该方式通过 npx 运行第三方 [mcp-remote](https://github.com/punkpeye/mcp-remote) 代理，浏览器回调到本机 127.0.0.1。核对授权页信息后再确认。
 
-项目默认只读。要让 AI 直接改动文件，请在支持的 macOS 或 Linux 主机上显式选择「工作区直改」，并按提示重新授权。所有已授权客户端都有同样的项目权限，实际由你在对话里指定谁修改。文件内容共享，对话记录各自独立。遇到 `EDIT_CONFLICT` 时，先让客户端重新读取文件再修改。
+项目默认只读，所有已授权客户端共享项目权限。需要修改时，按执行方式选择权限并按提示重新授权。
+
+使用 Public 时，从「本地 Agent 委派」切到「工作区直改」会新增直接写文件的权限。点击「填写管理令牌」，输入部署时生成的 `RELAY_ADMIN_TOKEN`，保存并启动后让各客户端分别重新授权。普通重启或只收窄权限时可沿用配对，不需要再次填写。暂时没有令牌时，已停止的项目可先「仅保存配置」。
+
+| 方式 | 谁修改文件 | 如何检查 |
+| --- | --- | --- |
+| 委派给本地 Agent | 选定的 Codex、Claude Code 或 Antigravity 在本机执行任务 | 在「任务审批」查看进度和审批请求。已放行的操作可能直接执行，取消任务不会自动撤销已完成的修改。 |
+| 工作区直改 | MCP 客户端用 `workspace_edit` 直接写入项目，Studio 不逐次询问 | 在「模式配置 → 查看直改记录」核对变更并按批次撤销。遇到 `EDIT_CONFLICT` 时，先让客户端重新读取文件。 |
+
+工作区直改在 Windows 上需使用本机 NTFS 磁盘上的可写目录。macOS 和 Linux 需安装 Python 3。
 
 ## 遇到问题
 
@@ -139,7 +148,7 @@ http://localhost:3006/mcp
 | Studio 提示端口已占用 | 在空文件夹里运行 `npx repospace@0.5.1 --port 8768`，使用新窗口打印的登录链接。 |
 | 扩展一直显示 Disconnected | 确认窗口 B 还在运行，选的是 Streamable HTTP，地址以 `/mcp` 结尾。若找不到配置文件，先点「一键写入配置文件」，再重新复制 2B。 |
 | 连上了，但没有读取工具 | 检查 Studio 选中的是哪个项目，确认服务运行中。重新导出配置，重启窗口 B 的代理，在扩展里断开再连接。 |
-| 有工具，但 Gemini 说无法读取本机文件 | 新对话里重新附上 **MCP Instructions**，检查 `read_file` 已勾选。用 DevMode 时检查是否用 `@` 选中了练习项目。 |
+| 有工具，但 Gemini 说无法读取本机文件 | 使用扩展时，重新附上 **MCP Instructions** 并勾选 `read_file`。使用自定义 MCP 应用时，输入 `@` 选中练习项目。 |
 | 回答还是旧时间 | 核对编辑的是 Studio 显示的练习目录副本、文件名没有变成 `note.txt.txt`，并确认第二次真的执行了读取。极致只读关闭 Studio 审计，请看工具卡片。 |
 | Windows 提示 `reparse point` 或无法读取文件 | 目录可能位于 OneDrive 同步桌面/文档或网络盘。请点 Studio 的「试用隔离示例」，或把练习目录移到普通本地路径（如 `C:\repospace-demo`）。 |
 | Gemini DevMode 提示 `Verify the URL and try again` | 核对完整项目地址、OAuth 模式和「快速接入」里的 Relay 连接状态。如果尚未跳到授权页，先不要输入密码。可先用第 3 至 5 步的扩展方式试读。 |

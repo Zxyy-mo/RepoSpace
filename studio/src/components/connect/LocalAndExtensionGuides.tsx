@@ -10,6 +10,7 @@ import type {
 } from "@/lib/api";
 import { tunnelShortLabel } from "@/lib/presets";
 import { RelayOAuthPanel } from "../RelayOAuthPanel";
+import { GeminiMcpGuide } from "./GeminiMcpGuide";
 import { Alert, Badge, Button, CodeBlock, SegmentedControl, type SegmentedOption } from "../ui";
 
 export type SuperAssistantTransport = "http" | "stdio";
@@ -164,6 +165,9 @@ export function LocalAndExtensionGuides({
 
         <div className="space-y-2 rounded-xl border border-border bg-secondary/25 p-3.5">
           <div className="text-xs font-semibold text-foreground">2C · 在 Chrome 扩展中连接并核对工具</div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            本机地址只填在扩展侧栏。要在 Gemini 的「关联应用」中直接添加远程 MCP，请切换到 Public 并使用 HTTPS 项目地址。
+          </p>
           <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-foreground marker:text-muted-foreground">
             <li>
               打开{" "}
@@ -255,23 +259,7 @@ export function LocalAndExtensionGuides({
         <Alert variant="info">
           <div className="flex items-start gap-2">
             <Cloud className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div className="space-y-1">
-              <div className="font-semibold">Gemini Connected Apps / DevMode 绑定步骤（历史预设）</div>
-              <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed">
-                <li>
-                  打开 <code className="font-mono">gemini.google.com/devmode</code>（或{" "}
-                  <code className="font-mono">Settings → Connected Apps → Add a custom app</code>）。
-                </li>
-                <li>
-                  在 <strong>MCP Server URL</strong> 粘贴下方地址；<strong>Additional settings 默认留空</strong>
-                  （Worker 会通过 RFC 9728 / 8414 / 7591 自动完成动态客户端注册）。
-                </li>
-                <li>
-                  点击 <strong>Next</strong>，确认授权页域名是你自己的 Worker，再输入{" "}
-                  <code className="font-mono">RELAY_ADMIN_PASSWORD</code> 并同意授权。
-                </li>
-              </ol>
-            </div>
+            <GeminiMcpGuide />
           </div>
         </Alert>
 

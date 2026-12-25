@@ -15,10 +15,11 @@ import {
   loadPrivateStudioEnv,
   parseStudioEnvText,
   resolveNpmInvocation
-} from "./start_studio.mjs";
+} from "../bin/startup.mjs";
 
 export const RELAY_DIR = path.join(REPO_ROOT, "relay");
 export const RELAY_CONSOLE_DIR = path.join(RELAY_DIR, "console");
+const packagedConsole = path.join(REPO_ROOT, "dist", "relay-console");
 export const REQUIRED_RELAY_SECRETS = ["RELAY_ADMIN_TOKEN", "RELAY_ADMIN_PASSWORD"];
 
 const MAX_ENV_FILE_BYTES = 16 * 1024;
@@ -30,6 +31,7 @@ export function parseRelayDeployArgs(rawArgs) {
   const options = {
     help: false,
     checkOnly: false,
+    dryRun: false,
     install: false,
     noSecrets: false,
     rotateSecrets: false,
@@ -59,6 +61,8 @@ export function parseRelayDeployArgs(rawArgs) {
       options.help = true;
     } else if (arg === "--check-only") {
       options.checkOnly = true;
+    } else if (arg === "--dry-run") {
+      options.dryRun = true;
     } else if (arg === "--install") {
       options.install = true;
     } else if (arg === "--no-secrets") {
@@ -268,7 +272,7 @@ export function mergeStudioEnvContent(existingContent, updates) {
     "REPOSPACE_STATE_DIR"
   ];
   const lines = [
-    "# Private RepoSpace Studio environment (auto-loaded by `npm run up` / `start.*`)",
+    "# Private RepoSpace Studio environment (auto-loaded by RepoSpace Studio)",
     "# Never commit this file or store RELAY_ADMIN_PASSWORD here."
   ];
   for (const key of orderedKeys) {
@@ -404,16 +408,17 @@ function printUsage() {
 RepoSpace — Cloudflare Worker Relay 一键部署与密钥引导脚本
 
 Usage:
-  npm run relay:deploy [-- <options>]
-  node -- scripts/deploy_relay.mjs [options]
+  npx repospace relay deploy [options]
+  npm run relay:deploy [-- <options>]  (source checkout)
 
 Options:
-  --check-only              只检查 Node、relay/ 依赖和 Cloudflare 登录状态，不部署也不改密钥
-  --install                 强制重新在 relay/ 与 relay/console/ 执行 npm ci
-  --no-secrets              仅重新编译控制台并部署 Worker，跳过密钥检查与写入（日常更新推荐）
+  --check-only              仅检查部署资源，源码版另检查本地依赖和登录状态
+  --dry-run                 本地打包验证，不登录、不部署、不写密钥
+  --install                 重新安装部署工具
+  --no-secrets              仅更新 Worker 和控制台，跳过密钥检查与写入（日常更新推荐）
   --rotate-secrets          强制重新生成或重置 RELAY_ADMIN_TOKEN 与 RELAY_ADMIN_PASSWORD
   --show-secrets            明文输出本次新生成或写入的密钥（默认脱敏，请勿用于共享日志）
-  --secrets-out <path>      将本次密钥写入新建的私有文件，切勿提交到 Git（Windows 先运行 npm run build）
+  --secrets-out <path>      将本次密钥写入新建的私有文件，切勿提交到 Git
   --name <worker-name>      指定自定义 Worker 名称（默认读取 relay/wrangler.toml）
   --public-origin <https>   通过 --var 固定 RELAY_PUBLIC_ORIGIN（如自定义域名）
   --disable-console         通过 --var 关闭公网浏览器控制台（不影响 Studio 配对与 OAuth 同意页）
@@ -434,7 +439,7 @@ function sanitizedNpmEnv(baseEnv) {
   return Object.fromEntries(
     Object.entries(baseEnv).filter(([key]) => {
       const upper = key.toUpperCase();
-      return upper !== "RELAY_ADMIN_TOKEN" && upper !== "RELAY_ADMIN_PASSWORD";
+      return !["RELAY_ADMIN_TOKEN", "RELAY_ADMIN_PASSWORD", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_KEY"].includes(upper);
     })
   );
 }
@@ -462,7 +467,7 @@ function runSubprocess(command, args, { cwd = RELAY_DIR, env = process.env, capt
       });
     }
     child.on("error", reject);
-    child.on("exit", (code, signal) => {
+    child.on("close", (code, signal) => {
       if (signal) {
         reject(new Error(`Process terminated by signal ${signal}`));
         return;
@@ -476,11 +481,11 @@ function runSubprocess(command, args, { cwd = RELAY_DIR, env = process.env, capt
   });
 }
 
-async function runNpmInRelay(args, stepLabel, env) {
+async function runNpmInRelay(args, stepLabel, env, cwd = RELAY_DIR) {
   logStep(stepLabel);
   const { command, prefixArgs } = resolveNpmInvocation();
   const result = await runSubprocess(command, [...prefixArgs, ...args], {
-    cwd: RELAY_DIR,
+    cwd,
     env: sanitizedNpmEnv(env)
   });
   if (result.code !== 0) {
@@ -488,13 +493,13 @@ async function runNpmInRelay(args, stepLabel, env) {
   }
 }
 
-async function runWrangler(wranglerArgs, opts = {}) {
-  const wranglerBin = resolveWranglerBin();
+async function runWrangler(wranglerArgs, { cwd, ...opts }) {
+  const wranglerBin = resolveWranglerBin(cwd);
   if (!fsSync.existsSync(wranglerBin)) {
-    throw new Error("relay/node_modules/wrangler is not installed. Run without --check-only or run `npm ci` inside relay/.");
+    throw new Error("Wrangler is unavailable. Retry relay deploy with --install.");
   }
   return runSubprocess(process.execPath, [wranglerBin, ...wranglerArgs], {
-    cwd: RELAY_DIR,
+    cwd,
     ...opts
   });
 }
@@ -541,8 +546,8 @@ async function resolveWorkingEnv(options) {
   return { env, envPath, loadedStudioEnv };
 }
 
-async function checkCloudflareLogin(env) {
-  const res = await runWrangler(["whoami", "--json"], { env, capture: true, stream: false });
+async function checkCloudflareLogin(env, cwd) {
+  const res = await runWrangler(["whoami", "--json"], { env, cwd, capture: true, stream: false });
   if (res.code !== 0) {
     return { loggedIn: false, output: `${res.stdout}\n${res.stderr}`.trim() };
   }
@@ -557,21 +562,22 @@ async function checkCloudflareLogin(env) {
   }
 }
 
-async function listRemoteSecrets(options, env) {
+async function listRemoteSecrets(options, env, cwd) {
   const args = ["secret", "list", "--format", "json"];
   if (options.name) args.push("--name", options.name);
-  const res = await runWrangler(args, { env, capture: true, stream: false });
+  const res = await runWrangler(args, { env, cwd, capture: true, stream: false });
   if (res.code !== 0) {
     throw new Error(`Failed to list Worker secrets: ${(res.stderr || res.stdout).trim() || `exit code ${res.code}`}`);
   }
   return parseWranglerSecretList(res.stdout);
 }
 
-async function putRemoteSecret(name, value, options, env) {
+async function putRemoteSecret(name, value, options, env, cwd) {
   const args = ["secret", "put", name];
   if (options.name) args.push("--name", options.name);
   const res = await runWrangler(args, {
     env,
+    cwd,
     capture: true,
     stream: false,
     stdinText: `${value}\n`
@@ -668,12 +674,12 @@ export function formatDeploySummary({
         "  如未保存密钥，可用 --rotate-secrets 重置。");
     }
   }
-  if (savedStudioEnv) lines.push(`  Studio 环境文件 : 已更新 ${savedStudioEnv}（下次运行 npm run up / start.cmd 自动加载）`);
+  if (savedStudioEnv) lines.push(`  Studio 环境文件 : 已更新 ${savedStudioEnv}（下次启动 Studio 时自动加载）`);
   lines.push("",
     "  下一步:",
-    "    1. 运行 npm run up（或双击 start.cmd）打开本地 Studio",
+    "    1. 返回 Studio，或运行 npx repospace 打开 Studio",
     "    2. 在项目配置选择「Cloudflare Worker Relay + OAuth 2.1」，填入 Base URL 与 RELAY_ADMIN_TOKEN 完成首次配对",
-    "    3. 在 Gemini DevMode 添加生成的 https://<Worker>/mcp/<connectorId>，弹出同意页时输入 RELAY_ADMIN_PASSWORD",
+    "    3. 在 Gemini「关联应用」中添加自定义 MCP 应用，填入 https://<Worker>/mcp/<connectorId>，在自己的 Worker 授权页输入 RELAY_ADMIN_PASSWORD",
     divider, "");
   return lines.join("\n");
 }
@@ -702,6 +708,38 @@ export async function main(rawArgs = process.argv.slice(2)) {
     );
   }
 
+  if (fsSync.existsSync(path.join(RELAY_CONSOLE_DIR, "package.json"))) {
+    return deploy(options, RELAY_DIR);
+  }
+
+  // npm installs can be read-only or shared across processes. Never run npm
+  // or Wrangler in the installation directory or the caller's project.
+  for (const file of ["package.json", "package-lock.json", "wrangler.toml", "src/worker.ts"]) {
+    await fs.access(path.join(RELAY_DIR, file));
+  }
+  await fs.access(path.join(packagedConsole, "index.html"));
+  if (options.checkOnly) {
+    logStep("Worker and Relay Console are bundled. Wrangler and Cloudflare login are checked during deployment.");
+    return 0;
+  }
+  const { ensureSafeDirectory } = await import("../dist/utils/safeFile.js");
+  const base = path.join(path.dirname(defaultStudioEnvPath()), "deploy");
+  await ensureSafeDirectory(base, { privateOwner: true });
+  const cwd = await fs.mkdtemp(path.join(base, "worker-"));
+  try {
+    for (const name of ["package.json", "package-lock.json", "wrangler.toml"]) {
+      await fs.copyFile(path.join(RELAY_DIR, name), path.join(cwd, name));
+    }
+    await fs.cp(path.join(RELAY_DIR, "src"), path.join(cwd, "src"), { recursive: true });
+    await fs.cp(packagedConsole, path.join(cwd, "console", "dist"), { recursive: true });
+    return await deploy(options, cwd);
+  } finally {
+    await fs.rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function deploy(options, cwd) {
+  const packaged = cwd !== RELAY_DIR;
   const interactive = !options.yes && Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const { env, envPath } = await resolveWorkingEnv(options);
   const relayDepsReady = hasRelayDependencies();
@@ -710,7 +748,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
   if (options.checkOnly) {
     let loginState = { loggedIn: false, email: undefined, account: undefined };
     if (relayDepsReady) {
-      loginState = await checkCloudflareLogin(env);
+      loginState = await checkCloudflareLogin(env, cwd);
     }
     logStep(`Node.js: v${process.versions.node} (ok)`);
     logStep(`relay/ dependencies: ${relayDepsReady ? "ready" : "missing (run `npm ci` in relay/)"}`);
@@ -721,7 +759,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
           ? "skipped (wrangler not installed)"
           : loginState.loggedIn
             ? `authenticated${loginState.account ? ` (${loginState.account})` : ""}${loginState.email ? ` <${loginState.email}>` : ""}`
-            : "not logged in (run `npx wrangler login` in relay/ or run `npm run relay:deploy`)"
+            : "not logged in (run relay deploy interactively)"
       }`
     );
     const proxy = env.HTTPS_PROXY || env.HTTP_PROXY;
@@ -730,31 +768,39 @@ export async function main(rawArgs = process.argv.slice(2)) {
     return allReady ? 0 : 1;
   }
 
-  // 1. Ensure relay/ and relay/console/ dependencies are installed
-  if (options.install || !relayDepsReady) {
+  if (packaged) {
+    await runNpmInRelay(["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+      "Preparing pinned Wrangler dependencies...", env, cwd);
+  } else if (options.install || !relayDepsReady) {
     await runNpmInRelay(["ci"], "Installing Cloudflare Worker dependencies in relay/ (npm ci)...", env);
   }
-  if (options.install || !consoleDepsReady) {
+  if (!packaged && (options.install || !consoleDepsReady)) {
     await runNpmInRelay(["ci", "--prefix", "console"], "Installing Relay Console dependencies in relay/console/ (npm ci)...", env);
+  }
+  if (!packaged) await runNpmInRelay(["run", "build:console"], "Building Relay Admin Console...", env);
+  const deployArgs = buildWranglerDeployArgs(options);
+  if (options.dryRun) {
+    const result = await runWrangler([...deployArgs, "--dry-run"], { env: sanitizedNpmEnv(env), cwd });
+    return result.code;
   }
 
   // 2. Verify Cloudflare authentication (trigger interactive login if needed)
   logStep("Checking Cloudflare Wrangler authentication...");
-  let auth = await checkCloudflareLogin(env);
+  let auth = await checkCloudflareLogin(env, cwd);
   if (!auth.loggedIn) {
     if (!interactive) {
       throw new Error(
-        "Not logged in to Cloudflare. Run `npm run relay:deploy` interactively or set CLOUDFLARE_API_TOKEN."
+        "Not logged in to Cloudflare. Run relay deploy interactively or set CLOUDFLARE_API_TOKEN."
       );
     }
     logStep("Not logged in yet — launching `wrangler login` (follow the browser prompt)...");
-    const loginRes = await runWrangler(["login"], { env });
+    const loginRes = await runWrangler(["login"], { env, cwd });
     if (loginRes.code !== 0) {
       throw new Error(
         `wrangler login failed (exit ${loginRes.code}). If you are behind a local proxy, retry with --proxy http://127.0.0.1:7890.`
       );
     }
-    auth = await checkCloudflareLogin(env);
+    auth = await checkCloudflareLogin(env, cwd);
     if (!auth.loggedIn) {
       throw new Error("Cloudflare login did not complete. Please verify your Cloudflare session and try again.");
     }
@@ -763,12 +809,9 @@ export async function main(rawArgs = process.argv.slice(2)) {
     `Cloudflare authenticated${auth.account ? ` (${auth.account})` : ""}${auth.email ? ` <${auth.email}>` : ""}.`
   );
 
-  // 3. Build Relay Console and deploy Worker first (ensures brand-new Workers exist before secret put)
-  await runNpmInRelay(["run", "build:console"], "Building Relay Admin Console (relay/console/dist)...", env);
-
-  const deployArgs = buildWranglerDeployArgs(options);
+  // A brand-new Worker must exist before uploading secrets.
   logStep(`Deploying Cloudflare Worker (wrangler ${deployArgs.join(" ")})...`);
-  const deployRes = await runWrangler(deployArgs, { env, capture: true, stream: true });
+  const deployRes = await runWrangler(deployArgs, { env, cwd, capture: true, stream: true });
   if (deployRes.code !== 0) {
     const hint = !env.HTTPS_PROXY && !env.HTTP_PROXY
       ? " (If network access requires a local proxy, retry with --proxy http://127.0.0.1:7890)"
@@ -786,7 +829,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
   try {
     if (!options.noSecrets) {
       logStep("Checking configured Worker secrets...");
-      const existingSecrets = await listRemoteSecrets(options, env);
+      const existingSecrets = await listRemoteSecrets(options, env, cwd);
       const missingSecrets = REQUIRED_RELAY_SECRETS.filter((name) => options.rotateSecrets || !existingSecrets.has(name));
 
       if (missingSecrets.length === 0) {
@@ -805,7 +848,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
         }
         for (const name of missingSecrets) {
           logStep(`Uploading secret ${name} to Cloudflare Worker...`);
-          await putRemoteSecret(name, newlySetSecrets[name], options, env);
+          await putRemoteSecret(name, newlySetSecrets[name], options, env, cwd);
         }
       }
     }
@@ -823,7 +866,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
       if (!shouldSave && interactive) {
         const keysLabel = Object.keys(studioEnvUpdates).join(", ");
         const answer = (
-          await rl.question(`\n是否将 ${keysLabel} 写入本机私有文件 ${envPath}（供 npm run up 自动加载，绝不写入 RELAY_ADMIN_PASSWORD）? [Y/n]: `)
+          await rl.question(`\n是否将 ${keysLabel} 写入本机私有文件 ${envPath}（供 Studio 自动加载，绝不写入 RELAY_ADMIN_PASSWORD）? [Y/n]: `)
         ).trim();
         shouldSave = answer === "" || /^y(?:es)?$/i.test(answer);
       }

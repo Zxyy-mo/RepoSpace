@@ -25,6 +25,7 @@ import {
 import { acquireProcessLock } from "../utils/processLock.js";
 import { ensureSafeDirectory, isMissingFile, openRegularFile, readBoundedFile } from "../utils/safeFile.js";
 import { canonicalizeSystemPath } from "../utils/serviceState.js";
+import { ensureWindowsStudioDirectory, WindowsAccessGrantError } from "../utils/windowsFiles.js";
 import { normalizeRelayProxyUrl } from "../net/envProxy.js";
 import { CLIENT_PRESET_SETTINGS, defaultClientOrigins, defaultsToOAuth } from "../control/clientPresetSettings.js";
 
@@ -188,9 +189,17 @@ export class StudioProjectRegistry {
     }
   }
 
+  private isDefaultWindowsRegistry(): boolean {
+    return process.platform === "win32" && this.registryPath === defaultStudioRegistryPath();
+  }
+
   async ensureRegistryDir(): Promise<string> {
     const targetDir = canonicalizeSystemPath(this.registryDir);
-    await ensureSafeDirectory(targetDir, { privateOwner: true });
+    if (this.isDefaultWindowsRegistry()) {
+      ensureWindowsStudioDirectory();
+    } else {
+      await ensureSafeDirectory(targetDir, { privateOwner: true });
+    }
     const stat = await fs.lstat(targetDir);
     if (
       stat.isSymbolicLink() ||
@@ -214,13 +223,22 @@ export class StudioProjectRegistry {
     projects: StudioProjectRecord[];
   }> {
     let handle: fs.FileHandle;
+    const open = () => openRegularFile(this.registryPath, { privateOwner: true, singleLink: true });
     try {
-      handle = await openRegularFile(this.registryPath, { privateOwner: true, singleLink: true });
+      handle = await open().catch(error => {
+        // A tool may have added a grant since startup. Retry the directory once,
+        // never a file-specific grant or an unsafe ancestor.
+        if (!(error instanceof WindowsAccessGrantError) || error.file !== this.registryDir || !this.isDefaultWindowsRegistry()) {
+          throw error;
+        }
+        ensureWindowsStudioDirectory();
+        return open();
+      });
     } catch (error) {
       if (isMissingFile(error)) {
         return { initialized: false, projects: [] };
       }
-      if (options.failOnCorrupt) throw error;
+      if (options.failOnCorrupt || error instanceof WindowsAccessGrantError) throw error;
       return { initialized: false, projects: [] };
     }
     try {

@@ -1,8 +1,10 @@
 import { isValidExactHttpsRedirectUri, MAX_STATIC_REDIRECT_URIS } from "../../../src/control/clientPresetSettings";
+import { normalizeUrlOrigin } from "./presets";
 import type {
   AuditLogEntry,
   BridgeStatusSnapshot,
   ClientPreset,
+  EnvironmentInspection,
   ExportReceipt,
   ExportTarget,
   ManagedBy,
@@ -12,6 +14,29 @@ import type {
   StudioAccessMode,
   TunnelMode
 } from "./api";
+
+export function publicRelayAccess(
+  inspection: Pick<EnvironmentInspection,
+    "hasRelayState" | "savedRelayBaseUrl" | "savedRelayConnectorId" | "publicRelayRenewal" | "relayAdminTokenOrigin"
+  > | null,
+  values: { relayBaseUrl: string; relayConnectorId: string; safetyMode: SafetyMode; relayAdminToken: string }
+) {
+  const origin = normalizeUrlOrigin(values.relayBaseUrl);
+  const connector = values.relayConnectorId.trim();
+  const paired = inspection?.hasRelayState && origin &&
+    origin === normalizeUrlOrigin(inspection.savedRelayBaseUrl ?? "") &&
+    (!connector || connector === inspection.savedRelayConnectorId);
+  const action = !origin || !inspection ? "unknown" : !paired ? "pair"
+    : inspection.publicRelayRenewal?.[values.safetyMode] ?? "reuse";
+  const renew = action === "capabilities" || action === "authorization";
+  const useEnvironment = Boolean(origin && origin === inspection?.relayAdminTokenOrigin && !values.relayAdminToken.trim());
+  return {
+    action, renew, useEnvironment, safetyMode: values.safetyMode,
+    needsToken: (action === "pair" || renew) && !useEnvironment && !values.relayAdminToken.trim()
+  };
+}
+
+export type PublicRelayAccess = ReturnType<typeof publicRelayAccess>;
 
 export function windsurfPublicConfig(endpoint: string | null): string | null {
   if (!endpoint) return null;
@@ -94,7 +119,7 @@ export function cliStartGuidanceCommand(projectRoot: string, platform?: string):
   return `repospace bridge start --project-root ${quoted}`;
 }
 
-export function firstPromptsForProject(projectRoot: string): FirstPromptOption[] {
+export function firstPromptsForProject(projectRoot: string, mode?: SafetyMode): FirstPromptOption[] {
   const entryPrompt: FirstPromptOption = {
     id: "entry-point",
     label: "推荐首问 · 定位入口",
@@ -107,6 +132,22 @@ export function firstPromptsForProject(projectRoot: string): FirstPromptOption[]
     hint: "确认项目外与敏感路径会被本地策略拦截",
     prompt: "请列出项目根目录的文件，并尝试读取 .env，告诉我是否被安全策略拦截。"
   };
+
+  const modeCheck: FirstPromptOption | undefined = mode === "workspace-direct-edit"
+    ? {
+        id: "direct-check",
+        label: "核对直改权限",
+        hint: "只检查权限，保留项目原状",
+        prompt: "请调用 workspace_info，报告 safetyMode 和 hostWrite，并确认工具列表里是否有 workspace_edit。不要修改文件或运行命令。"
+      }
+    : mode === "sandbox-plus-handoff"
+      ? {
+          id: "handoff-check",
+          label: "核对本地 Agent",
+          hint: "只检查配置，不提交任务",
+          prompt: "请调用 workspace_info，列出 codexHandoff.providers 中已配置的 Agent，并确认是否有 agent_task_create 工具。不要创建任务或修改文件。"
+        }
+      : undefined;
 
   if (isSampleProjectPath(projectRoot)) {
     return [
@@ -122,11 +163,11 @@ export function firstPromptsForProject(projectRoot: string): FirstPromptOption[]
         hint: "修改并保存副本里的 note.txt 后发送，无需重启服务",
         prompt: "我刚保存了 note.txt。请重新调用 read_file 读取 note.txt，不要沿用上次回答，告诉我最新内容。"
       },
-      entryPrompt
+      modeCheck ?? entryPrompt
     ];
   }
 
-  return [entryPrompt, boundaryPrompt];
+  return [entryPrompt, modeCheck ?? boundaryPrompt];
 }
 
 export function countAuditCallsSinceStart(entries: AuditLogEntry[], startedAt?: string): number {
@@ -282,6 +323,21 @@ export function extraComponentRequirement(
   };
 }
 
+export function directEditUnavailableReason(platform?: string, available?: boolean): string | undefined {
+  if (available === true) return;
+  if (platform === "win32") {
+    return available === false
+      ? "当前目录无法直改。请选择本机 NTFS 磁盘上的可写项目目录，避开链接、挂载点和 RepoSpace 安装目录。"
+      : "选择项目目录并完成检测后，可在本机 NTFS 磁盘上启用直改。";
+  }
+  if (platform && platform !== "darwin" && platform !== "linux") {
+    return "工作区直改支持 Windows 本机 NTFS 目录，以及安装了 Python 3 的 macOS 和 Linux。";
+  }
+  if (available === false) {
+    return "当前目录无法启用直改。请检查目录写入权限、Python 3 环境，并确保项目目录不包含运行中的 RepoSpace。";
+  }
+}
+
 function safetyActionPhrase(mode: SafetyMode): string {
   switch (mode) {
     case "read-only-strict":
@@ -289,9 +345,9 @@ function safetyActionPhrase(mode: SafetyMode): string {
     case "read-only-sandbox":
       return "只读 + Docker 沙箱服务";
     case "sandbox-plus-handoff":
-      return "沙箱 + 本地 Agent Handoff 服务（本地 Agent 可修改文件，关键操作受审批策略约束）";
+      return "本地 Agent 委派服务";
     case "workspace-direct-edit":
-      return "工作区直改服务（允许已授权客户端直接修改文件，无需逐次确认）";
+      return "工作区直改服务";
   }
 }
 
@@ -302,7 +358,7 @@ export function setupNextStepHint(
   const modeText = safetyActionPhrase(safetyMode);
 
   if (preset === "public") {
-    return `下一步：填写并确认你自托管的 Cloudflare Worker Base URL 后启动${modeText}（固定 Worker Relay + OAuth 2.1），再把同一个 HTTPS 项目地址添加到多个客户端（未部署可先「仅保存项目」，在源码仓运行 npm run relay:deploy）。`;
+    return `填写并确认 Cloudflare Worker Relay 地址，启动${modeText}后即可通过 OAuth 2.1 授权多个客户端。还没有地址时，可展开部署步骤或先选「仅保存项目」。`;
   }
 
   if (preset === "local-cli") {
@@ -319,9 +375,9 @@ export function safetyScopeSummary(mode: SafetyMode): string {
     case "read-only-sandbox":
       return "目录内只读 + Docker 断网副本执行验证命令（不可写回原目录），自动拦截敏感路径并记录脱敏审计日志。";
     case "sandbox-plus-handoff":
-      return "只读沙箱 + 本地 Agent 委派；本地 Agent 可修改工作区文件，关键操作按项目策略与 Agent 自身规则审批。";
+      return "本地 Agent 可修改工作区文件并运行命令。项目策略和 Agent 设置决定哪些操作需要在「任务审批」中确认。";
     case "workspace-direct-edit":
-      return "允许已授权客户端直接增改删此目录文件，无需逐次确认（仍阻断敏感路径并保留撤销记录）。";
+      return "已授权客户端可直接改动或删除项目文件，Studio 无需逐次确认。可在「模式配置」中查看直改记录并按批次撤销。";
   }
 }
 

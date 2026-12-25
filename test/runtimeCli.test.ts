@@ -26,6 +26,16 @@ function run(entry: string, ...args: string[]) {
 }
 
 describe("runtime-only CLI", () => {
+  it("routes relay deploy outside the checkout without starting Studio or installing on help", async () => {
+    const { stdout } = await run(cli, "relay", "deploy", "--help");
+    expect(stdout).toContain("npx repospace relay deploy");
+    expect(stdout).toContain("--dry-run");
+    expect(stdout).not.toContain("private-canary");
+    await expect(run(cli, "relay", "unknown")).rejects.toMatchObject({ stderr: expect.stringContaining("Usage:") });
+    await expect(run(cli, "relay", "deploy", "--bad")).rejects.toMatchObject({ stderr: expect.stringContaining("Unknown option") });
+    expect(await fs.readdir(home)).toEqual([]);
+  });
+
   it("never logs the sign-in link, token or project path in no-secrets mode", async () => {
     const start = vi.spyOn(studio, "startStudioServer").mockResolvedValue({
       url: "http://127.0.0.1:8766", port: 8766, bootstrapToken: "bootstrap-canary",

@@ -19,6 +19,7 @@ function ChoiceCard({
   name,
   id,
   selected,
+  disabled = false,
   onSelect,
   icon: Icon,
   title,
@@ -29,6 +30,7 @@ function ChoiceCard({
   name: string;
   id: string;
   selected: boolean;
+  disabled?: boolean;
   onSelect: () => void;
   icon: LucideIcon;
   title: string;
@@ -42,12 +44,14 @@ function ChoiceCard({
         "relative grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-3 gap-y-1 rounded-xl border p-3.5 transition-[border-color,box-shadow,background-color] duration-150",
         "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
         family && "@min-[610px]:grid-cols-[minmax(0,1fr)_auto] @min-[610px]:p-4",
-        selected
-          ? "border-brand bg-brand-soft/45 shadow-[inset_0_0_0_0.5px_var(--brand)]"
-          : "border-border bg-card [@media(hover:hover)]:hover:border-foreground/35 [@media(hover:hover)]:hover:bg-hover"
+        disabled
+          ? "cursor-not-allowed border-border bg-secondary/40"
+          : selected
+            ? "border-brand bg-brand-soft/45 shadow-[inset_0_0_0_0.5px_var(--brand)]"
+            : "border-border bg-card [@media(hover:hover)]:hover:border-foreground/35 [@media(hover:hover)]:hover:bg-hover"
       )}
     >
-      <input type="radio" name={name} value={id} checked={selected} onChange={onSelect} className="sr-only" />
+      <input type="radio" name={name} value={id} checked={selected} disabled={disabled} onChange={onSelect} className="sr-only" />
       <span
         className={cn(
           "row-span-2 flex items-start gap-2",
@@ -88,7 +92,8 @@ function ChoiceCard({
       <span
         className={cn(
           "col-start-2 row-start-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-foreground",
-          family && "@min-[610px]:col-span-full @min-[610px]:row-start-2 @min-[610px]:mt-2"
+          family && "@min-[610px]:col-span-full @min-[610px]:row-start-2 @min-[610px]:mt-2",
+          disabled && "text-muted-foreground"
         )}
       >
         {title}
@@ -140,34 +145,53 @@ export function AccessModePicker({
   );
 }
 
+export function DirectEditScope({ root }: { root: string }) {
+  return (
+    <div className="mt-2 space-y-1.5 rounded-xl border border-border bg-secondary/30 p-3 text-xs leading-5 text-muted-foreground">
+      <div className="flex items-start gap-2">
+        <FilePenLine className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        <span className="shrink-0 font-medium text-foreground">可写目录</span>
+        <code className="min-w-0 break-all text-foreground">{root}</code>
+      </div>
+      <p>直改会跳过 <code>.env</code>、<code>.git</code> 等受保护路径。若文件之后又被修改，撤销会停止，以免覆盖新内容。</p>
+    </div>
+  );
+}
+
 export function SafetyModePicker({
   name,
   value,
+  directEditDisabledReason,
   onChange
 }: {
   name: string;
   value: SafetyMode;
+  directEditDisabledReason: string | undefined;
   onChange: (next: SafetyMode) => void;
 }) {
   return (
     <div className="grid gap-2">
-      {SAFETY_MODES.map((mode) => (
-        <ChoiceCard
-          key={mode.id}
-          name={name}
-          id={mode.id}
-          selected={value === mode.id}
-          onSelect={() => onChange(mode.id)}
-          icon={icons[mode.id]}
-          title={mode.title}
-          badge={
-            <Badge variant={mode.badgeVariant} className="whitespace-nowrap">
-              {mode.badge}
-            </Badge>
-          }
-          description={mode.description}
-        />
-      ))}
+      {SAFETY_MODES.map((mode) => {
+        const reason = mode.id === "workspace-direct-edit" ? directEditDisabledReason : undefined;
+        return (
+          <ChoiceCard
+            key={mode.id}
+            name={name}
+            id={mode.id}
+            selected={value === mode.id}
+            disabled={Boolean(reason)}
+            onSelect={() => onChange(mode.id)}
+            icon={icons[mode.id]}
+            title={mode.title}
+            badge={
+              <Badge variant={reason ? "secondary" : mode.badgeVariant} className="whitespace-nowrap">
+                {reason ? "不可用" : mode.badge}
+              </Badge>
+            }
+            description={reason ?? mode.description}
+          />
+        );
+      })}
     </div>
   );
 }

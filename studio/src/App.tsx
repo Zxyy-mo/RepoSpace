@@ -4,6 +4,7 @@ import { fetchSession, type SessionInfo } from "@/lib/api";
 import { Brand } from "@/components/Brand";
 import { Alert, Button, Card, CardContent, CardHeader } from "@/components/ui";
 import { LoginView } from "@/pages/LoginView";
+import { RelayDeploymentContext } from "@/components/WorkerRelayDeployGuide";
 
 const StudioDashboard = React.lazy(() =>
   import("@/pages/StudioDashboard").then((mod) => ({ default: mod.StudioDashboard }))
@@ -79,7 +80,9 @@ export default function App() {
 
   return (
     <React.Suspense fallback={<BootScreen label="正在加载工作台…" />}>
-      <StudioDashboard session={session} onSignedOut={() => void loadSession()} />
+      <RelayDeploymentContext.Provider value={session}>
+        <StudioDashboard session={session} onSignedOut={() => void loadSession()} />
+      </RelayDeploymentContext.Provider>
     </React.Suspense>
   );
 }

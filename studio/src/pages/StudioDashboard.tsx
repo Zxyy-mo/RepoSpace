@@ -47,7 +47,7 @@ import {
   presetSettingsToForm,
   presetShortLabel
 } from "@/lib/presets";
-import { auditHint, currentExport, isOAuthRelaySession, type ProjectExport } from "@/lib/connection";
+import { auditHint, currentExport, directEditUnavailableReason, isOAuthRelaySession, publicRelayAccess, type ProjectExport } from "@/lib/connection";
 import { useColorScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { PROVIDER_LABEL, useApprovalAlerts, useHandoff } from "@/lib/handoff";
@@ -175,6 +175,8 @@ export function StudioDashboard({
   const [projectsLoadError, setProjectsLoadError] = React.useState<string | null>(null);
 
   const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("connect");
+  const relayTokenInput = React.useRef<HTMLInputElement | null>(null);
+  const focusTokenOnMount = React.useRef(false);
   const [emptyDraftRoot, setEmptyDraftRoot] = React.useState("");
   const [emptyManualOpen, setEmptyManualOpen] = React.useState(false);
   const [emptyManualPath, setEmptyManualPath] = React.useState("");
@@ -860,6 +862,18 @@ export function StudioDashboard({
     }
   }
 
+  function focusRelayToken(input: HTMLInputElement) {
+    input.scrollIntoView({ block: "center" });
+    input.focus({ preventScroll: true });
+  }
+
+  function requestRelayToken() {
+    focusTab("config");
+    // The configuration panel is lazy-loaded when starting from another tab.
+    if (relayTokenInput.current) focusRelayToken(relayTokenInput.current);
+    else focusTokenOnMount.current = true;
+  }
+
   async function executeStart(restartIfRunning: boolean) {
     if (!selectedProject || loadedProjectId !== selectedProject.id || !formValues || status?.legacyBridge) return;
     const targetProject = selectedProject;
@@ -873,6 +887,12 @@ export function StudioDashboard({
     const isAsIsMode =
       targetProject.managedBy === "cli" || isHistoricalAdvancedProject(targetProject);
     const submittedForm = isAsIsMode ? formFromProject(targetProject) : formValues;
+    const reason = directEditUnavailableReason(session.platform, inspection?.directEditAvailable);
+    if (submittedForm.safetyMode === "workspace-direct-edit" && reason) {
+      focusTab("config");
+      pushNotice("warning", reason);
+      return;
+    }
     const visitGen = visitGenRef.current;
     const parsedPort = Number(submittedForm.port);
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
@@ -917,6 +937,11 @@ export function StudioDashboard({
       }
       if (!submittedForm.relayUrlApproved) {
         pushNotice("destructive", "请先在「模式配置」勾选确认 Cloudflare Worker 源属于你本人。");
+        return;
+      }
+      if (!isAsIsMode && publicRelayAccess(inspection, submittedForm).needsToken) {
+        setBanner(null);
+        requestRelayToken();
         return;
       }
     }
@@ -1009,6 +1034,11 @@ export function StudioDashboard({
         return;
       }
       if (visitGen === visitGenRef.current) {
+        if (error instanceof StudioApiError && error.code === "RELAY_ADMIN_TOKEN_REQUIRED" && !isAsIsMode) {
+          requestRelayToken();
+          pushNotice("warning", error.message);
+          return;
+        }
         pushNotice("destructive", error instanceof Error ? error.message : "启动失败");
       }
     } finally {
@@ -1598,6 +1628,13 @@ export function StudioDashboard({
                             inspecting={inspecting}
                             busyAction={busyAction}
                             dirty={isFormDirty}
+                            relayTokenRef={(input) => {
+                              relayTokenInput.current = input;
+                              if (input && focusTokenOnMount.current) {
+                                focusTokenOnMount.current = false;
+                                focusRelayToken(input);
+                              }
+                            }}
                             nativePickerSupported={nativePickerSupported}
                             platform={session.platform}
                             onChange={handleFormPatch}

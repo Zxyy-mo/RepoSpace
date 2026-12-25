@@ -71,7 +71,7 @@ export function OperationalGlances({
               {isRunning ? (
                 <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <StatusDot tone={handoff.state?.online ? "success" : "warning"} />
-                  {handoff.state?.online ? "Worker 在线" : "等待心跳"}
+                  {handoff.state?.online ? "本地执行服务在线" : configuredAgentNames.length ? "等待本地执行服务连接" : "未配置 Agent"}
                 </span>
               ) : (
                 <Badge variant="outline">服务未运行</Badge>
@@ -79,9 +79,8 @@ export function OperationalGlances({
             </div>
 
             <p className="text-xs leading-relaxed text-muted-foreground">
-              已启用 Agent：
               <strong className="font-medium text-foreground">
-                {configuredAgentNames.length > 0 ? configuredAgentNames.join("、") : "未配置（前往模式配置选择）"}
+                {configuredAgentNames.length > 0 ? `已配置 ${configuredAgentNames.join("、")}` : "请先在「模式配置」中选择执行任务的 Agent。"}
               </strong>
             </p>
 
@@ -124,7 +123,7 @@ export function OperationalGlances({
                   ? activeHandoffCount > 0
                     ? `当前有 ${activeHandoffCount} 个任务执行中。`
                     : "当前暂无 Agent 任务；委派请求和待审批操作会实时显示在「任务审批」。"
-                  : "启动服务后可查看本机托管 Worker 状态与审批请求。"}
+                  : "启动服务后可查看本地 Agent 的任务和审批请求。"}
               </p>
             )}
           </div>

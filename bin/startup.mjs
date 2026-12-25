@@ -1,3 +1,4 @@
+import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -104,4 +105,25 @@ export function redactProxyUrl(raw) {
   } catch {
     return "[invalid-proxy-url]";
   }
+}
+
+export function resolveNpmInvocation(execPath = process.execPath, env = process.env) {
+  const nodeDir = path.dirname(execPath);
+  const candidates = [
+    path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
+    path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")
+  ];
+  for (const candidate of candidates) {
+    if (fsSync.existsSync(candidate)) {
+      return { command: execPath, prefixArgs: [candidate] };
+    }
+  }
+  const fromEnv = env.npm_execpath;
+  if (fromEnv && path.isAbsolute(fromEnv) && /^npm-cli\.js$/i.test(path.basename(fromEnv)) && fsSync.existsSync(fromEnv)) {
+    return { command: execPath, prefixArgs: [fromEnv] };
+  }
+  if (process.platform === "win32") {
+    throw new Error("Could not locate npm-cli.js next to Node.js. Please ensure npm is installed with Node.js.");
+  }
+  return { command: "npm", prefixArgs: [] };
 }

@@ -29,15 +29,15 @@ export const PRIMARY_CLIENT_PRESETS: ClientPresetOption[] = [
     title: "连接本地工具",
     shortLabel: "Local · 本地 MCP",
     family: "Local",
-    description: "在本机连接 Codex、Claude Code 或 Cursor，无需公网。",
+    description: "让 Codex、Claude Code、Gemini CLI 等连接本机 MCP 服务。",
     recommendedTunnel: "none"
   },
   {
     id: "public",
-    title: "连接多个 AI",
+    title: "接入远程 MCP",
     shortLabel: "Public · 公网 MCP",
     family: "Public",
-    description: "通过自建中继，让 ChatGPT、Gemini 等共用一个网址。",
+    description: "通过自建中继，让 Gemini 网页版、ChatGPT 等共用一个项目地址。",
     recommendedTunnel: "worker-relay",
     recommendedRelayAuthMode: "oauth"
   },
@@ -46,7 +46,7 @@ export const PRIMARY_CLIENT_PRESETS: ClientPresetOption[] = [
     title: "通过浏览器扩展",
     shortLabel: "Extension · 扩展",
     family: "Extension",
-    description: "用 Chrome 扩展和本地代理接入 Gemini，无需公网。",
+    description: "用 Chrome 扩展和本机代理连接 Gemini 网页版，无需公网中继。",
     recommendedTunnel: "none"
   }
 ];
@@ -180,19 +180,19 @@ export const SAFETY_MODES: Array<{
   },
   {
     id: "sandbox-plus-handoff",
-    title: "沙箱与本地 Agent",
-    shortLabel: "沙箱 + Handoff",
-    badge: "委派编码 · 关键操作可审批",
+    title: "委派给本地 Agent",
+    shortLabel: "本地 Agent 委派",
+    badge: "按策略审批",
     badgeVariant: "info",
-    description: "允许网页 AI 把改动任务委派给本机已安装的 Codex / Claude Code / Antigravity；本地 Agent 可修改文件，关键操作按项目策略与 Agent 自身规则审批。"
+    description: "MCP 客户端提交任务，由你选定的 Codex、Claude Code 或 Antigravity 在本机修改项目。Docker 沙箱只隔离验证命令。"
   },
   {
     id: "workspace-direct-edit",
-    title: "工作区直改（云端模型）",
+    title: "工作区直改",
     shortLabel: "工作区直改",
-    badge: "直接写入 · 无逐次确认",
+    badge: "Studio 不逐次确认",
     badgeVariant: "warning",
-    description: "允许已授权 MCP 客户端直接创建、修改、移动和删除项目文件。改动直接写入本机、无需逐次确认（支持撤销）。"
+    description: "已授权的 MCP 客户端可直接新建、修改、移动和删除本机项目文件。无需安装本地 Agent，改动可按批次查看和撤销。"
   }
 ];
 
@@ -219,7 +219,7 @@ export const READ_ONLY_TOOL_SET = new Set([
 export function presetShortLabel(preset: ClientPreset | undefined): string {
   const primary = PRIMARY_CLIENT_PRESETS.find((item) => item.id === preset);
   if (primary) return primary.shortLabel;
-  if (preset === "gemini-devmode") return "历史 · Gemini DevMode";
+  if (preset === "gemini-devmode") return "历史 · Gemini MCP（DevMode）";
   if (preset === "chatgpt") return "历史 · 远程 Bearer";
   return "Local · 本地 MCP";
 }

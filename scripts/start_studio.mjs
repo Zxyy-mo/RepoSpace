@@ -14,7 +14,8 @@ import {
   formatDuration,
   isSupportedNodeVersion,
   loadPrivateStudioEnv,
-  redactProxyUrl
+  redactProxyUrl,
+  resolveNpmInvocation
 } from "../bin/startup.mjs";
 
 export {
@@ -25,7 +26,8 @@ export {
   isSupportedNodeVersion,
   loadPrivateStudioEnv,
   parseStudioEnvText,
-  redactProxyUrl
+  redactProxyUrl,
+  resolveNpmInvocation
 } from "../bin/startup.mjs";
 
 const IGNORED_SCAN_DIRS = new Set(["node_modules", "dist", ".git", ".wrangler"]);
@@ -362,27 +364,6 @@ export async function needsBuild(outputFiles, sourcePaths, options = {}) {
   }
 
   return { needed: false, reason: "up to date" };
-}
-
-export function resolveNpmInvocation(execPath = process.execPath, env = process.env) {
-  const nodeDir = path.dirname(execPath);
-  const candidates = [
-    path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
-    path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")
-  ];
-  for (const candidate of candidates) {
-    if (fsSync.existsSync(candidate)) {
-      return { command: execPath, prefixArgs: [candidate] };
-    }
-  }
-  const fromEnv = env.npm_execpath;
-  if (fromEnv && path.isAbsolute(fromEnv) && /^npm-cli\.js$/i.test(path.basename(fromEnv)) && fsSync.existsSync(fromEnv)) {
-    return { command: execPath, prefixArgs: [fromEnv] };
-  }
-  if (process.platform === "win32") {
-    throw new Error("Could not locate npm-cli.js next to Node.js. Please ensure npm is installed with Node.js.");
-  }
-  return { command: "npm", prefixArgs: [] };
 }
 
 function createStyle() {
@@ -865,7 +846,7 @@ async function main() {
     throw new Error(`Built Studio UI not found: ${studioOutputs[0]}. Re-run without --no-build.`);
   }
 
-  const extraEnv = await loadLauncherPrivateEnv({
+  const loadEnv = () => loadLauncherPrivateEnv({
     envFilePath,
     explicitEnvFile: Boolean(options.envFile),
     hideSecrets,
@@ -874,12 +855,10 @@ async function main() {
   });
 
   if (options.checkOnly) {
+    await loadEnv();
     logStep("Environment, dependencies, and builds are ready.");
     return;
   }
-
-  // Apply allowlisted private env keys only after all npm subprocesses have finished.
-  Object.assign(process.env, extraEnv);
 
   const combinedBuildFingerprint =
     fingerprints.length > 0 ? createHash("sha256").update(fingerprints.join("|")).digest("hex").slice(0, 16) : undefined;
@@ -896,7 +875,8 @@ async function main() {
 
   let studioAction;
   const { runStudioCli } = await import(pathToFileURL(studioEntry).href);
-  await runStudioCli(studioArgs, undefined, {
+  // The CLI checks the Windows profile directory before reading private settings.
+  await runStudioCli(studioArgs, async () => { Object.assign(process.env, await loadEnv()); }, {
     buildFingerprint: combinedBuildFingerprint,
     fromLauncher: true,
     onAction: (action) => {

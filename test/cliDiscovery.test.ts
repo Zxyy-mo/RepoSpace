@@ -1,13 +1,13 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { REPO_ROOT, stopBridge } from "../src/control/bridgeController.js";
 import { StudioProjectRegistry } from "../src/studio/projectRegistry.js";
 import { startStudioServer, type RunningStudioServer } from "../src/studio/studioServer.js";
+import { privateFixture } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -19,7 +19,7 @@ const tempDirs: string[] = [];
 const bridgesToStop: Array<{ projectRoot: string; stateDir?: string; home?: string }> = [];
 
 async function makeTempDir(prefix: string): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  const dir = await privateFixture(prefix);
   if (process.platform !== "win32") {
     await fs.chmod(dir, 0o700);
   }

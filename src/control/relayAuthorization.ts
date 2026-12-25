@@ -24,7 +24,12 @@ export const RelayConnectorStateSchema = z.object({
 export type RelayConnectorState = z.infer<typeof RelayConnectorStateSchema>;
 type RelayAuthMode = z.infer<typeof RelayAuthModeSchema>;
 
-export function relayCapabilities(config: RuntimeConfig): RelayCapability[] {
+export function relayCapabilities(config: {
+  safetyMode?: RuntimeConfig["safetyMode"];
+  policy: Pick<RuntimeConfig["policy"], "allowExec">;
+  codexHandoff: Pick<RuntimeConfig["codexHandoff"], "enabled">;
+  extensions: Pick<RuntimeConfig["extensions"], "enabled" | "hostMcpEnabled">;
+}): RelayCapability[] {
   const capabilities: RelayCapability[] = ["read"];
   if (config.policy.allowExec) capabilities.push("sandbox-exec");
   if (config.codexHandoff.enabled) capabilities.push("handoff");
@@ -63,4 +68,8 @@ export function rotatedCredentials(existing: RelayConnectorState, response: Reco
 
 export function addsRelayCapabilities(authorized: readonly RelayCapability[], requested: readonly RelayCapability[]): boolean {
   return requested.some(capability => !authorized.includes(capability));
+}
+
+export function expandsRelayAccess(existing: RelayConnectorState, saved: RuntimeConfig | undefined, requested: RelayCapability[]): boolean {
+  return addsRelayCapabilities(existing.authorizedCapabilities ?? historicalCapabilities(saved, existing), requested);
 }

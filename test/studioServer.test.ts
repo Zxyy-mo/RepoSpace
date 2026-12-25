@@ -911,6 +911,58 @@ describe("Local Setup Studio server & security boundaries", () => {
     expect(status.localMcpUrl).toBe(winner.localMcpUrl);
   });
 
+  it("previews OAuth permission changes locally and reports a missing token without changing the pairing", async () => {
+    vi.stubEnv("RELAY_ADMIN_TOKEN", "");
+    vi.stubEnv("RELAY_BASE_URL", "");
+    const projectRoot = await makeTempDir("studio-public-renewal-");
+    const paths = resolveStatePaths({ projectRoot });
+    const dir = await ensureSafeStateDir(projectRoot, paths.stateDir);
+    const relayBaseUrl = "https://relay.example.invalid";
+    const pairing = {
+      connectorId: "demo", relayBaseUrl, pairingSecret: "local-test-secret", authMode: "oauth",
+      authGeneration: "original", authorizedCapabilities: ["read", "sandbox-exec", "handoff"]
+    };
+    await writePrivateFileAtomic(dir, "relay-state.json", JSON.stringify(pairing));
+    studio = await startStudioServer({ port: 0, defaultProjectRoot: projectRoot });
+    const headers = {
+      Authorization: `Bearer ${studio.bootstrapToken}`, "Content-Type": "application/json", "X-Studio-Request": "1"
+    };
+    const inspect = async () => {
+      const response = await fetch(`${studio!.url}/api/environment/inspect`, {
+        method: "POST", headers, body: JSON.stringify({ projectRoot })
+      });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).not.toContain(pairing.pairingSecret);
+      expect(text).not.toContain("secret-from-env");
+      return JSON.parse(text).inspection;
+    };
+    const first = await inspect();
+    expect(first.publicRelayRenewal).toEqual({ "workspace-direct-edit": "capabilities" });
+    expect(first.relayAdminTokenOrigin).toBeUndefined();
+    const direct = { ...pairing, authorizedCapabilities: ["read", "sandbox-exec", "direct-edit"] };
+    await writePrivateFileAtomic(dir, "relay-state.json", JSON.stringify(direct));
+    expect((await inspect()).publicRelayRenewal).toEqual({ "sandbox-plus-handoff": "capabilities" });
+    const response = await fetch(`${studio.url}/api/bridge/start`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectRoot, port: await allocateFreePort(), clientPreset: "public", tunnel: "worker-relay",
+        relayBaseUrl, approveRelayBaseUrl: true, safetyMode: "sandbox-plus-handoff"
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      code: "RELAY_ADMIN_TOKEN_REQUIRED", error: expect.stringContaining("管理令牌")
+    });
+    expect(JSON.parse(await fs.readFile(paths.relayStatePath, "utf8"))).toEqual(direct);
+    vi.stubEnv("RELAY_ADMIN_TOKEN", "secret-from-env");
+    vi.stubEnv("RELAY_BASE_URL", relayBaseUrl + "/");
+    await writePrivateFileAtomic(dir, "relay-state.json", JSON.stringify({ ...pairing, authGeneration: undefined }));
+    const legacy = await inspect();
+    expect(legacy.relayAdminTokenOrigin).toBe(relayBaseUrl);
+    expect(legacy.publicRelayRenewal["read-only-strict"]).toBe("authorization");
+  }, 30_000);
+
   it("refuses to send inherited RELAY_ADMIN_TOKEN to an unapproved relay URL from Studio", async () => {
     const projectDir = await makeTempDir("studio-relay-exfil-guard-");
     let receivedAuthHeader: string | undefined;

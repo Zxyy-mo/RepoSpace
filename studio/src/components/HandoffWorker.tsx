@@ -97,10 +97,6 @@ export function HandoffWorker({
 
   const mountedRef = React.useRef(true);
   const seqRef = React.useRef(0);
-  const pathsRef = React.useRef(paths);
-  pathsRef.current = paths;
-  const onChangeRef = React.useRef(onChange);
-  onChangeRef.current = onChange;
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -111,40 +107,16 @@ export function HandoffWorker({
   }, []);
 
   const runScan = React.useCallback(
-    async (autoFillEmpty: boolean) => {
+    async () => {
       const seq = ++seqRef.current;
       setScanning(true);
       setScanError(null);
-      if (autoFillEmpty) setLastActionNote(null);
+      setLastActionNote(null);
 
       try {
         const result = await scanLocalAgents(projectRoot);
         if (!mountedRef.current || seq !== seqRef.current) return;
         setScanResult(result);
-
-        const foundIds = AGENTS.map((item) => item.id).filter((id) => result.agents[id]?.found);
-        if (autoFillEmpty) {
-          const current = pathsRef.current;
-          const next: AgentPaths = { ...current };
-          let filledCount = 0;
-          for (const id of foundIds) {
-            const candidate = result.agents[id]?.path;
-            if (candidate && !current[id]?.trim()) {
-              next[id] = candidate;
-              filledCount += 1;
-            }
-          }
-          if (filledCount > 0) {
-            onChangeRef.current(next);
-            setLastActionNote(
-              `扫描完成：检测到 ${foundIds.length} 个本地 Agent，已自动填入 ${filledCount} 个空白项，核对后保存并重启即可生效。`
-            );
-          } else if (foundIds.length > 0) {
-            setLastActionNote(`扫描完成：检测到 ${foundIds.length} 个本地 Agent，当前已配置项未改动。`);
-          } else {
-            setLastActionNote("扫描完成：暂未在 PATH 或全局 npm/pnpm 目录发现可用的 ACP Agent。");
-          }
-        }
       } catch (error) {
         if (!mountedRef.current || seq !== seqRef.current) return;
         setScanError(error instanceof Error ? error.message : "扫描本机 Agent 失败");
@@ -162,10 +134,11 @@ export function HandoffWorker({
     setScanResult(null);
     setScanError(null);
     setLastActionNote(null);
-    void runScan(false);
+    void runScan();
   }, [runScan]);
 
   function setAgentPath(id: AgentId, value: string) {
+    setLastActionNote(null);
     const next: AgentPaths = { ...paths };
     if (value) next[id] = value;
     else delete next[id];
@@ -191,21 +164,21 @@ export function HandoffWorker({
     }
   }
 
-  function applyAllDiscovered(overwriteExisting: boolean) {
+  function applyAllDiscovered() {
     if (!scanResult) return;
     const next: AgentPaths = { ...paths };
     let changed = 0;
     for (const { id } of AGENTS) {
       const discovered = scanResult.agents[id]?.path;
       if (!discovered) continue;
-      if (!paths[id]?.trim() || (overwriteExisting && !samePath(paths[id], discovered))) {
+      if (!paths[id]?.trim()) {
         next[id] = discovered;
         changed += 1;
       }
     }
     if (changed > 0) {
       onChange(next);
-      setLastActionNote(`已填充 ${changed} 个扫描到的受信任路径，请核对后保存并重启生效。`);
+      setLastActionNote(`已填入 ${changed} 个路径。请核对后保存并重启服务。`);
     }
   }
 
@@ -230,14 +203,16 @@ export function HandoffWorker({
           </span>
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">本地 Agent Worker</h3>
+              <h3 className="text-sm font-semibold tracking-tight text-foreground">执行任务的本地 Agent</h3>
               <Badge variant={configuredCount > 0 ? "success" : "outline"} className="tabular-nums">
                 <StatusDot tone={configuredCount > 0 ? "success" : "neutral"} />
-                {configuredCount > 0 ? `已启用 ${configuredCount} / ${AGENTS.length}` : "未配置"}
+                {configuredCount > 0 ? `已配置 ${configuredCount} / ${AGENTS.length}` : "未配置"}
               </Badge>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              选择本机已安装的工具，保存并启动服务后生效。需要你确认的操作会出现在「任务审批」。
+              {configuredCount === 0
+                ? "填入已安装的 Agent 路径，保存并启动服务后即可委派任务。"
+                : "在「任务审批」中查看进度和处理请求。项目或 Agent 已允许的操作可能直接执行。"}
             </p>
           </div>
         </div>
@@ -249,7 +224,7 @@ export function HandoffWorker({
               variant="default"
               size="xs"
               disabled={scanning}
-              onClick={() => applyAllDiscovered(false)}
+              onClick={applyAllDiscovered}
             >
               <Sparkles className="size-3" aria-hidden="true" />
               <span>一键填入 ({fillableEmptyCount})</span>
@@ -260,7 +235,7 @@ export function HandoffWorker({
             variant="secondary"
             size="xs"
             disabled={scanning}
-            onClick={() => void runScan(true)}
+            onClick={() => void runScan()}
           >
             {scanning ? (
               <RefreshCw className="size-3 animate-spin" aria-hidden="true" />
@@ -293,7 +268,7 @@ export function HandoffWorker({
             <CheckCircle2 className="size-3.5 shrink-0 text-status-success" aria-hidden="true" />
             <span className="min-w-0">
               {lastActionNote ??
-                `本机检测到 ${foundTotalCount} 个可用 Agent，点击「一键填入」或单项填入即可快速配置。`}
+                `检测到 ${foundTotalCount} 个本地 Agent。选择要填入的路径，留空的 Agent 不会启用。`}
             </span>
           </div>
         </div>

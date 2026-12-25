@@ -28,6 +28,7 @@ import { listWorkerHeartbeats } from "../codexHandoff/workerHeartbeat.js";
 import {
   ClientPresetSchema,
   DEFAULT_MCP_PORT,
+  MissingRelayAdminTokenError,
   REPO_ROOT,
   commandExists,
   createRelayStaticOAuthClient,
@@ -467,6 +468,13 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       await serveStaticAsset(res, staticDir, pathname, method === "HEAD");
     } catch (error) {
       if (!res.headersSent) {
+        if (error instanceof MissingRelayAdminTokenError) {
+          sendJson(res, 400, {
+            code: "RELAY_ADMIN_TOKEN_REQUIRED",
+            error: "此操作需要 Worker 管理令牌（RELAY_ADMIN_TOKEN）。首次配对、更新授权或轮换密钥时，请填写部署时生成的管理令牌。"
+          });
+          return;
+        }
         const message = error instanceof Error ? error.message : String(error);
         const status = error instanceof RequestBodyError ? error.status
           : error instanceof StudioHttpError ? error.statusCode : 500;
@@ -648,6 +656,7 @@ async function handleApiRequest(context: {
       version: REPOSPACE_VERSION,
       studioPort: boundPort,
       mcpDefaultPort: DEFAULT_MCP_PORT,
+      ...(authenticated ? { relayDeployCommand: relayDeployCommand() } : {}),
       ...(authenticated && configuredTrustedRelayUrls[0]
         ? { trustedRelayBaseUrl: configuredTrustedRelayUrls[0] }
         : {})
@@ -1307,6 +1316,14 @@ async function handleApiRequest(context: {
     return;
   }
 
+  if (pathname === "/api/relay/deploy-terminal" && method === "POST") {
+    const { desktopOAuth } = await readApiBody(req, z.strictObject({ desktopOAuth: z.boolean() }));
+    if (process.platform !== "win32") throw new StudioHttpError(400, "请复制命令到本机终端运行。");
+    await openRelayDeployTerminal(desktopOAuth);
+    sendJson(res, 202, { opened: true });
+    return;
+  }
+
   if (pathname === "/api/fs/pick-directory" && method === "POST") {
     const picked = await pickDirectoryNatively();
     sendJson(res, 200, picked);
@@ -1348,7 +1365,7 @@ async function handleApiRequest(context: {
     ) {
       throw new StudioHttpError(
         400,
-        "当前项目处于 Cloudflare Worker Relay OAuth 2.1 模式，不支持静态 Bearer 的 SuperAssistant HTTP 配置。请直接使用 Gemini DevMode 接入，或切回 Bearer / 仅本机模式。"
+        "当前项目使用 Worker Relay OAuth 2.1，无法导出静态 Bearer 配置。请在 Gemini 的「关联应用」中添加项目 MCP 地址，或切换到 Extension 使用本机代理。"
       );
     }
     if (body.target === "superassistant-http" &&
@@ -1473,34 +1490,72 @@ export function normalizePickedPath(raw: string, platform: NodeJS.Platform = pro
   return trimmed.replace(/\/+$/, "") || "/";
 }
 
-export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): string {
-  const dialogSetup =
-    mode === "directory"
-      ? [
-          "$dlg.Title = '选择要桥接的本地项目文件夹'",
-          "$dlg.Filter = '文件夹|*.__repospace_folder__'",
-          "$dlg.ValidateNames = $false",
-          "$dlg.CheckFileExists = $false",
-          "$dlg.CheckPathExists = $true",
-          "$dlg.FileName = '选择此文件夹'"
-        ]
-      : [
-          "$dlg.Title = '选择本地 Agent 可执行文件或 JS 入口'",
-          "$dlg.Filter = 'Agent 可执行文件 (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs|所有文件 (*.*)|*.*'",
-          "$dlg.CheckFileExists = $true",
-          "$dlg.CheckPathExists = $true"
-        ];
-  const extractResult =
-    mode === "directory"
-      ? "$p = $dlg.FileName; if (-not (Test-Path -LiteralPath $p -PathType Container)) { $p = Split-Path -Parent $p }; $script:picked = $p"
-      : "$script:picked = $dlg.FileName";
+// Windows PowerShell 5.1 ships WinForms' COM definitions for the Explorer dialog.
+// Request folders directly so confirming a highlighted child returns that child.
+const windowsFolderPicker = `
+function Show-StudioPicker($owner) {
+  $title = '选择要桥接的本地项目文件夹'
+  $native = 'System.Windows.Forms.FileDialogNative+'
+  $class = $asm.GetType($native + 'FileOpenDialogRCW')
+  $dialog = $asm.GetType($native + 'IFileDialog')
+  $item = $asm.GetType($native + 'IShellItem')
+  $fos = $asm.GetType($native + 'FOS')
+  $sigdn = $asm.GetType($native + 'SIGDN')
+  if (-not ($class -and $dialog -and $item -and $fos -and $sigdn)) {
+    $browser = New-Object System.Windows.Forms.FolderBrowserDialog
+    try {
+      $browser.Description = $title
+      if ($browser.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+        return $browser.SelectedPath
+      }
+    } finally { $browser.Dispose() }
+    return
+  }
 
+  $dlg = [Activator]::CreateInstance($class)
+  $result = [object[]]@($null)
+  try {
+    $options = [object[]]@($null)
+    [void]$dialog.GetMethod('GetOptions').Invoke($dlg, $options)
+    $options[0] = $options[0] -bor $fos::FOS_PICKFOLDERS -bor $fos::FOS_FORCEFILESYSTEM -bor $fos::FOS_PATHMUSTEXIST
+    [void]$dialog.GetMethod('SetOptions').Invoke($dlg, $options)
+    [void]$dialog.GetMethod('SetTitle').Invoke($dlg, @($title))
+    [void]$dialog.GetMethod('SetOkButtonLabel').Invoke($dlg, @('选择文件夹'))
+    $hr = $dialog.GetMethod('Show').Invoke($dlg, @($owner.Handle))
+    if ($hr -eq 0x800704C7) { return } # ERROR_CANCELLED
+    [Runtime.InteropServices.Marshal]::ThrowExceptionForHR($hr)
+    [void]$dialog.GetMethod('GetResult').Invoke($dlg, $result)
+    $name = [object[]]@($sigdn::SIGDN_FILESYSPATH, $null)
+    [void]$item.GetMethod('GetDisplayName').Invoke($result[0], $name)
+    return $name[1]
+  } finally {
+    if ($result[0]) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($result[0]) }
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($dlg)
+  }
+}`;
+
+const windowsAgentFilePicker = `
+function Show-StudioPicker($owner) {
+  $dlg = New-Object System.Windows.Forms.OpenFileDialog
+  try {
+    $dlg.Title = '选择本地 Agent 可执行文件或 JS 入口'
+    $dlg.Filter = 'Agent 可执行文件 (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs|所有文件 (*.*)|*.*'
+    $dlg.CheckFileExists = $true
+    $dlg.CheckPathExists = $true
+    if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+      return $dlg.FileName
+    }
+  } finally { $dlg.Dispose() }
+}`;
+
+export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): string {
   return [
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
     "Add-Type -AssemblyName System.Windows.Forms",
     "Add-Type -AssemblyName System.Drawing",
     "$asm = [System.Windows.Forms.Form].Assembly",
     "$bf = [System.Reflection.BindingFlags]'Static,Public,NonPublic'",
+    mode === "directory" ? windowsFolderPicker : windowsAgentFilePicker,
     "$unm = $asm.GetType('System.Windows.Forms.UnsafeNativeMethods')",
     "$snm = $asm.GetType('System.Windows.Forms.SafeNativeMethods')",
     "$getWin = if ($unm) { $unm.GetMethod('GetWindow', $bf) } else { $null }",
@@ -1516,9 +1571,8 @@ export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): st
     "$owner.Size = New-Object System.Drawing.Size(1, 1)",
     "$owner.Opacity = 0",
     "$owner.TopMost = $true",
-    "$dlg = New-Object System.Windows.Forms.OpenFileDialog",
-    ...dialogSetup,
     "$script:picked = ''",
+    "$script:pickerError = $null",
     "$script:ticks = 0",
     "$script:promoted = 0",
     "$timer = New-Object System.Windows.Forms.Timer",
@@ -1547,20 +1601,50 @@ export function buildWindowsOpenFileDialogScript(mode: "directory" | "file"): st
     "  } catch {}",
     "  $timer.Start()",
     "  try {",
-    "    if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {",
-    `      ${extractResult}`,
-    "    }",
+    "    $script:picked = Show-StudioPicker $owner",
+    "  } catch {",
+    "    $script:pickerError = $_",
     "  } finally {",
     "    $timer.Stop()",
     "    $owner.Close()",
     "  }",
     "})",
     "[void]$owner.ShowDialog()",
-    "if ($script:picked) { [Console]::Out.Write($script:picked) }",
     "$timer.Dispose()",
-    "$dlg.Dispose()",
-    "$owner.Dispose()"
+    "$owner.Dispose()",
+    "if ($script:pickerError) { throw $script:pickerError }",
+    "if ($script:picked) { [Console]::Out.Write($script:picked) }"
   ].join("\n");
+}
+
+function relayDeployCommand(): string {
+  // This branch still shares its version with the published 0.5.1, whose CLI
+  // lacks relay deploy. Use the local CLI for that build and source checkouts.
+  if (REPOSPACE_VERSION !== "0.5.1" && !fsSync.existsSync(path.join(REPO_ROOT, "relay", "console", "package.json"))) {
+    return `npx repospace@${REPOSPACE_VERSION} relay deploy`;
+  }
+  const cli = path.join(REPO_ROOT, "bin", "repospace.mjs");
+  const quoted = process.platform === "win32" ? cli.replace(/['‘’‚‛]/g, "$&$&") : cli.replaceAll("'", "'\\''");
+  return `node -- '${quoted}' relay deploy`;
+}
+
+export function buildWindowsRelayTerminalScript(desktopOAuth: boolean): string {
+  // Only fixed arguments enter the command. Paths are passed as data.
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$arguments = '-- "' + $env:REPOSPACE_RELAY_TERMINAL + '"${desktopOAuth ? " --desktop-oauth" : ""}'`,
+    "Start-Process -FilePath $env:REPOSPACE_NODE -ArgumentList $arguments -WorkingDirectory $env:REPOSPACE_INSTALL -WindowStyle Normal"
+  ].join("\n");
+}
+
+async function openRelayDeployTerminal(desktopOAuth: boolean): Promise<void> {
+  const powershell = path.join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = buildWindowsRelayTerminalScript(desktopOAuth);
+  await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+    windowsHide: true, timeout: 10000, cwd: REPO_ROOT,
+    env: { ...process.env, REPOSPACE_NODE: process.execPath, REPOSPACE_INSTALL: REPO_ROOT,
+      REPOSPACE_RELAY_TERMINAL: path.join(REPO_ROOT, "bin", "relay-terminal.mjs") }
+  });
 }
 
 async function runWindowsPowerShellDialog(script: string): Promise<{ supported: boolean; path?: string; cancelled?: boolean }> {
@@ -1585,8 +1669,6 @@ export function isNativePickerCancelError(error: unknown, platform: NodeJS.Platf
 async function pickDirectoryNatively(): Promise<{ supported: boolean; path?: string; cancelled?: boolean }> {
   try {
     if (process.platform === "win32") {
-      // OpenFileDialog with ValidateNames=$false renders the modern Explorer picker
-      // (with address bar and Quick Access) on Windows 10/11 PowerShell 5.1.
       return await runWindowsPowerShellDialog(buildWindowsOpenFileDialogScript("directory"));
     }
     if (process.platform === "darwin") {

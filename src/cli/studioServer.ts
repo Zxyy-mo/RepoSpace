@@ -17,6 +17,7 @@ import {
   type StudioInstanceState
 } from "../studio/instanceState.js";
 import { StudioProjectRegistry } from "../studio/projectRegistry.js";
+import { ensureWindowsStudioDirectory } from "../utils/windowsFiles.js";
 import {
   DEFAULT_STUDIO_PORT,
   STUDIO_LOGIN_TICKET_TTL_MS,
@@ -174,6 +175,7 @@ export async function runStudioCli(
   if (projectRoot !== undefined && !projectRoot.trim()) throw new Error("--project-root requires a directory.");
   const file = values["env-file"];
   if (file !== undefined && (typeof file !== "string" || !file.trim())) throw new Error("--env-file requires a path.");
+  if (process.platform === "win32" && !process.env.VITEST && !values.stop) ensureWindowsStudioDirectory();
   await loadEnv?.(file);
 
   const style = createCliStyle();

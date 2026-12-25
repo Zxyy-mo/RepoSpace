@@ -61,7 +61,7 @@ Keep the terminal open. Studio opens in your browser (default `http://127.0.0.1:
 
 - **Check your setup without starting Studio:** `npx repospace@0.5.1 doctor --json`
 - **If your registry mirror can't find this version:** `npx --registry=https://registry.npmjs.org/ repospace@0.5.1`
-- **Run from source:** Clone or download this repository and run `npm run up` at its root. The first launch installs dependencies and builds Studio. Use the source checkout to deploy Worker Relay.
+- **Run from source:** Clone or download this repository and run `npm run up` at its root. The first launch installs dependencies and builds Studio.
 
 ### Optional: Ask an agent to check your setup
 
@@ -79,7 +79,7 @@ Read docs/AGENT_SETUP.md and follow its safety rules to verify Node.js and RepoS
 | --- | --- | --- |
 | **Local** · default | Codex, Claude Code, Cursor | Use the loopback endpoint and set `REPOSPACE_MCP_TOKEN_<port>` in the client environment. Update it after a restart or rotation. |
 | **Public** · remote MCP | Gemini, ChatGPT, Claude, Devin, Windsurf (via a local proxy) and other compatible clients | Confirm your Worker origin and pair the project. Copy [one HTTPS project URL](docs/13-worker-relay.md#public-mcp) into each client. Approve or revoke each OAuth grant separately. |
-| **Extension** · local proxy | Gemini Web / AI Studio without DevMode | Review the third-party extension permissions, write the configuration and start the local proxy. See the [illustrated guide in Chinese](docs/getting-started.zh-CN.md). |
+| **Extension** · local proxy | Gemini Web / AI Studio via a browser extension | Review the third-party extension permissions, write the configuration and start the local proxy. See the [illustrated guide in Chinese](docs/getting-started.zh-CN.md). |
 
 Public starts read-only. The URL alone grants no access. Clients share the project's permission policy, so review active grants before changing it. Studio creation and editing focus exclusively on these three modes (**Local**, **Public**, and **Extension**); historical Studio projects keep their saved configuration (read-only, as-is start/stop) and can be explicitly converted to any of the three Studio modes.
 
@@ -104,7 +104,7 @@ After verifying two reads + `.env` denial on the isolated sample, try this promp
   ```
   - **Studio auto-discovery**: Projects started via CLI under the default user state directory automatically appear in Studio (tagged `CLI`) with live status, copyable endpoints, audit/approvals, stop/remove, read-only configuration, and explicit conversion to Studio's three modes. If a Studio project already exists for that directory, Studio displays the live CLI parameters temporarily and restores the untouched saved Studio configuration once the CLI bridge stops.
   - **Advanced CLI-only transports & isolation**: External reverse proxies (`--tunnel external --public-base-url <https-url>`), Cloudflare Quick Tunnel (`--tunnel cloudflare`), remote static Bearer Worker Relay (`--tunnel worker-relay --relay-auth-mode bearer`), and custom execution flags (`--exec-mode`, `--allowed-commands`, `--config`) remain fully supported via the CLI (see [docs/11-linux-server-tunnel.md](docs/11-linux-server-tunnel.md)). Pass `--state-dir <path>` or set `REPOSPACE_STATE_DIR` to run an isolated CLI bridge without registering it in Studio.
-- **Stable public URL (Worker Relay)**: Deploy from the source repository with `npm run relay:deploy` per [docs/13-worker-relay.md](docs/13-worker-relay.md). The local runner connects outbound to your Worker with no inbound port on your machine. See also [Linux deployment](docs/11-linux-server-tunnel.md).
+- **Stable public URL (Worker Relay)**. Open Studio's Cloudflare deployment guide and launch the terminal on Windows or copy the command. Packages built from this branch support `npx repospace relay deploy`. The published 0.5.1 release lacks this command. See the [Worker Relay guide](docs/13-worker-relay.md) and [Linux deployment](docs/11-linux-server-tunnel.md).
 
 </details>
 
@@ -128,7 +128,7 @@ The button says refresh every **2 seconds** while a local uncommitted edit chang
 | **Strict Read-Only** (default) | Explore code, trace bugs and explain behavior | Bounded reads, search and status only; forces secret-path denial; disables commands, agent handoff, host MCP gateway and Studio audit logs (inspect calls in the client tool card). |
 | **Read-Only + Docker Sandbox** | Inspect redacted audit logs or run tests on a copy | Redacted audit logging is on by default. Commands run on a [filtered, offline-by-default copy](docs/03-architecture.md#sandbox-layer) and cannot write back to the project. Only commands require Docker. |
 | **Sandbox + Local Agent Handoff** | Delegate implementation to a local agent | **The local agent can modify files.** Approval prompts depend on [Studio settings](docs/17-studio-agent-worker.md) and the agent's own rules. |
-| **Direct Workspace Edit** | Let an authorized client edit files directly | **Writes directly to your project without per-edit confirmation.** Supports version checks and undo; requires Python 3 on macOS/Linux; disables agent handoff and host MCP gateway. |
+| **Direct Workspace Edit** | Let an authorized client edit files directly | **Writes directly to your project without per-edit confirmation.** Supports version checks and undo. Windows uses a local NTFS folder without Python. macOS and Linux require Python 3. Disables agent handoff and the host MCP gateway. |
 
 <details>
 <summary>Local agents, Skills, host MCP gateway and multi-project export</summary>

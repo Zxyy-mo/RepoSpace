@@ -3,6 +3,7 @@ import { ChevronDown, KeyRound } from "lucide-react";
 import type { BridgeStatusSnapshot, RelayOAuthStatus, StudioProject } from "@/lib/api";
 import { windsurfPublicConfig } from "@/lib/connection";
 import { RelayOAuthPanel } from "../RelayOAuthPanel";
+import { GeminiMcpGuide } from "./GeminiMcpGuide";
 import { Badge, Button, CodeBlock, SegmentedControl, type SegmentedOption } from "../ui";
 
 export type PublicClientGuideId = "gemini" | "chatgpt" | "claude" | "devin" | "windsurf" | "other";
@@ -68,26 +69,7 @@ export function PublicClientGuides({
           scrollable
         />
 
-        {publicClientGuide === "gemini" && (
-          <div className="space-y-2 text-xs leading-relaxed text-foreground">
-            <ol className="list-decimal space-y-1.5 pl-4 marker:text-muted-foreground">
-              <li>
-                打开 <code className="font-mono">gemini.google.com/devmode</code>（或{" "}
-                <code className="font-mono">Settings → Connected Apps → Add a custom app</code>）。
-              </li>
-              <li>
-                在 MCP Server URL 粘贴项目地址，<strong>Additional settings 留空</strong>。
-              </li>
-              <li>
-                点击 <strong>Next</strong>，确认浏览器授权页域名属于你自己的 Cloudflare Worker，再输入{" "}
-                <code className="font-mono">RELAY_ADMIN_PASSWORD</code> 同意授权。
-              </li>
-            </ol>
-            <p className="text-xs text-muted-foreground">
-              若自动注册失败，可展开下方授权管理，留空回调地址，生成 Client ID 和 Secret 填入 Additional settings。
-            </p>
-          </div>
-        )}
+        {publicClientGuide === "gemini" && <GeminiMcpGuide />}
 
         {publicClientGuide === "chatgpt" && (
           <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-foreground marker:text-muted-foreground">

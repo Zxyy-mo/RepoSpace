@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -11,9 +10,9 @@ import { WorkspaceEditService } from "../src/workspaceEdit/service.js";
 import { enforceSafetyMode } from "../src/config/config.js";
 import { sandboxTaskStatus } from "../src/sandbox/taskRunner.js";
 import { stopSandbox } from "../src/sandbox/dockerClient.js";
-import { e2eSandboxImage, testConfig } from "./helpers.js";
+import { e2eSandboxImage, privateFixture, testConfig } from "./helpers.js";
 
-const supported = ["darwin", "linux"].includes(process.platform);
+const supported = ["darwin", "linux", "win32"].includes(process.platform);
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe.skipIf(!supported)("direct workspace editing", () => {
@@ -23,7 +22,7 @@ describe.skipIf(!supported)("direct workspace editing", () => {
   let client: Client | undefined;
 
   beforeEach(async () => {
-    temp = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "repospace-edit-test-"));
+    temp = await privateFixture("repospace-edit-test-");
     root = path.join(temp, "repo");
     await fs.mkdir(root);
     vi.stubEnv("REPOSPACE_STATE_DIR", path.join(temp, "state"));
@@ -93,7 +92,7 @@ describe.skipIf(!supported)("direct workspace editing", () => {
     const outside = path.join(temp, "outside.txt");
     await fs.writeFile(outside, "untouched");
     await fs.link(outside, path.join(root, "linked.txt"));
-    await fs.symlink(temp, path.join(root, "redirect"));
+    await fs.symlink(temp, path.join(root, "redirect"), process.platform === "win32" ? "junction" : "dir");
     for (const relative of ["../outside.txt", "redirect/outside.txt", "linked.txt", ".git/config", ".env", ".secure-mcp/local.json"]) {
       await expect(edits.edit(config, {
         operationId: "blocked",
@@ -112,7 +111,7 @@ describe.skipIf(!supported)("direct workspace editing", () => {
     await expect(fs.stat(path.join(root, file))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it.skipIf(process.getuid?.() === 0)("rolls back the first file when a later publish fails", async () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("rolls back the first file when a later publish fails", async () => {
     const confined = path.join(root, "locked");
     await fs.mkdir(confined, { mode: 0o500 });
     const existing = path.join(root, "existing");
@@ -134,7 +133,7 @@ describe.skipIf(!supported)("direct workspace editing", () => {
     }
   });
 
-  it("keeps unexpected helper diagnostics in the local runtime log", async () => {
+  it.skipIf(process.platform === "win32")("keeps unexpected helper diagnostics in the local runtime log", async () => {
     const edits = new WorkspaceEditService(root);
     Object.defineProperty(edits, "python", { value: process.execPath });
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -189,6 +188,171 @@ describe.skipIf(!supported)("direct workspace editing", () => {
     } finally {
       await studio.close();
     }
+  });
+
+  it.runIf(process.platform === "win32")("uses a real Studio bridge and MCP revisions without a handoff worker", async () => {
+    const studio = await startStudioServer({ port: 0 });
+    const headers = { Authorization: "Bearer " + studio.bootstrapToken, "X-Studio-Request": "1", "Content-Type": "application/json" };
+    const post = async (url: string, body: object) => {
+      const response = await fetch(studio.url + url, { method: "POST", headers, body: JSON.stringify(body) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    };
+    const target = path.join(root, "中文 文件.txt");
+    try {
+      await fs.writeFile(target, "\uFEFF原文\r\n");
+      expect((await post("/api/environment/inspect", { projectRoot: root })).inspection.directEditAvailable).toBe(true);
+      const { status, project } = await post("/api/projects", {
+        projectRoot: root, autoStart: true, safetyMode: "workspace-direct-edit", clientPreset: "local-cli"
+      });
+      expect(status.running).toBe(true);
+      client = new Client({ name: "windows-direct", version: "1" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(status.localMcpUrl), {
+        requestInit: { headers: { Authorization: "Bearer " + status.token } }
+      }));
+      const file = { path: path.basename(target) };
+      const read = await client.callTool({ name: "read_file", arguments: file });
+      const version = (read.structuredContent!.data as { sha256: string }).sha256;
+      expect(version).toBe(hash("\uFEFF原文\r\n"));
+      const result = await client.callTool({ name: "workspace_edit", arguments: {
+        operationId: "win-mcp", operations: [
+          { action: "edit", ...file, sha256: version, edits: [{ oldText: "原文", newText: "改动" }] }
+        ]
+      } });
+      expect(result.isError).toBe(false);
+      expect(await fs.readFile(target, "utf8")).toBe("\uFEFF改动\r\n");
+      await post("/api/projects/" + project.id + "/workspace-edits/win-mcp", { operationId: "win-revert" });
+      expect(await fs.readFile(target, "utf8")).toBe("\uFEFF原文\r\n");
+    } finally {
+      await client?.close();
+      client = undefined;
+      await post("/api/bridge/stop", { projectRoot: root }).finally(() => studio.close());
+    }
+  }, 30_000);
+
+  it.runIf(process.platform === "win32")("blocks streams, DOS devices, ambiguous names, aliases and overlapping paths", async () => {
+    const service = new WorkspaceEditService(root);
+    const config = directConfig();
+    for (const file of ["a:b", "file.txt::$DATA", "C:/other", "sub\\a", "sub/../a", "file.", "file ", "a/NUL.txt",
+      "COM¹", ".GIT/config", ".git /x", ".SsH/x", ".ENV.prod", ".repospace-edit-test", "PROGRA~1/x"]) {
+      await expect(service.edit(config, { operationId: "invalid", operations: [{ action: "create", path: file, content: "x" }] }))
+        .rejects.toMatchObject({ toolCode: "EDIT_PATH_DENIED" });
+    }
+    for (const second of ["file", "FILE", "File/child"]) {
+      await expect(service.edit(config, { operationId: "duplicate", operations: [
+        { action: "create", path: "File", content: "a" }, { action: "create", path: second, content: "b" }
+      ] })).rejects.toMatchObject({ toolCode: "EDIT_OVERLAP" });
+    }
+    expect(await fs.readdir(root)).toEqual([]);
+  });
+
+  it.runIf(process.platform === "win32")("rejects linked roots, alternate streams and editing the installed server", async () => {
+    const junction = path.join(temp, "junction");
+    await fs.symlink(root, junction, "junction");
+    expect(() => new WorkspaceEditService(junction)).toThrow();
+    expect(() => new WorkspaceEditService(process.cwd())).toThrow();
+    const service = new WorkspaceEditService(root);
+    const file = path.join(root, "has-stream");
+    await fs.writeFile(file, "primary");
+    await fs.writeFile(file + ":test", "other stream");
+    await expect(service.edit(directConfig(), { operationId: "named-stream", operations: [
+      { action: "replace", path: "has-stream", content: "changed", sha256: hash("primary") }
+    ] })).rejects.toMatchObject({ toolCode: "EDIT_PATH_DENIED" });
+    expect(await fs.readFile(file + ":test", "utf8")).toBe("other stream");
+    expect(await fs.readFile(file, "utf8")).toBe("primary");
+  });
+
+  it.runIf(process.platform === "win32")("filters snapshot secrets and rejects stale output publication", async () => {
+    const service = new WorkspaceEditService(root);
+    const snapshot = path.join(temp, "snapshot");
+    await fs.mkdir(snapshot);
+    await fs.mkdir(path.join(root, "out"));
+    await fs.writeFile(path.join(root, "out", "result"), "before");
+    await fs.writeFile(path.join(root, ".env"), "private");
+    const paths = ["out"];
+    const { baseline } = await service.call<{ baseline: Record<string, string> }>({
+      action: "snapshot", snapshot, paths, maxEntries: 20, maxBytes: 128
+    });
+    expect(baseline).toEqual({ "out/result": hash("before") });
+    expect(await fs.readdir(snapshot)).toEqual(["out"]);
+    await fs.writeFile(path.join(snapshot, "out", "result"), "generated");
+    await fs.writeFile(path.join(snapshot, "out", "extra"), "extra output");
+    await fs.writeFile(path.join(root, "out", "result"), "external edit");
+    await expect(service.mutate({
+      action: "publish_snapshot", snapshot, paths, baseline, operationId: "outputs", fingerprint: "command"
+    })).rejects.toMatchObject({ toolCode: "EDIT_CONFLICT" });
+    expect(await fs.readFile(path.join(root, "out", "result"), "utf8")).toBe("external edit");
+    expect(await fs.readdir(path.join(root, "out"))).toEqual(["result"]);
+  });
+
+  it.runIf(process.platform === "win32")("serializes conflicting writers, preserves concurrent edits and undoes moves and deletes", async () => {
+    const service = new WorkspaceEditService(root);
+    const config = directConfig();
+    const target = path.join(root, "a");
+    await fs.writeFile(target, "initial");
+    const results = await Promise.allSettled(["one", "two"].map(id => new WorkspaceEditService(root).edit(config, {
+      operationId: id, operations: [{ action: "replace", path: "a", content: id, sha256: hash("initial") }]
+    })));
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { toolCode: "EDIT_CONFLICT" } });
+    const value = await fs.readFile(target, "utf8");
+    await fs.writeFile(path.join(root, "b"), "");
+    await service.edit(config, { operationId: "move-delete", operations: [
+      { action: "move", path: "a", to: "nested/file", sha256: hash(value) },
+      { action: "delete", path: "b", sha256: hash("") }
+    ] });
+    await expect(service.edit(config, { operationId: "move-delete", operations: [
+      { action: "create", path: "new", content: "x" }
+    ] })).rejects.toMatchObject({ toolCode: "EDIT_ID_REUSED" });
+    const moved = path.join(root, "nested/file");
+    await fs.writeFile(moved, "other");
+    await expect(service.undo("move-delete", "undo")).rejects.toMatchObject({ toolCode: "EDIT_CONFLICT" });
+    expect(await fs.readFile(moved, "utf8")).toBe("other");
+    await fs.writeFile(moved, value);
+    await service.undo("move-delete", "undo");
+    expect(await fs.readFile(target, "utf8")).toBe(value);
+    expect(await fs.readFile(path.join(root, "b"), "utf8")).toBe("");
+  });
+
+  it.runIf(process.platform === "win32")("rolls back staged files and created directories after a read-only target fails", async () => {
+    const service = new WorkspaceEditService(root);
+    const target = path.join(root, "locked");
+    await fs.writeFile(target, "keep");
+    await fs.chmod(target, 0o444);
+    try {
+      await expect(service.edit(directConfig(), { operationId: "rollback", operations: [
+        { action: "create", path: "nested/child/file.txt", content: "temporary" },
+        { action: "replace", path: "locked", sha256: hash("keep"), content: "blocked" }
+      ] })).rejects.toMatchObject({ toolCode: "EDIT_IO" });
+      expect(await fs.readdir(root)).toEqual(["locked"]);
+      expect(await fs.readFile(target, "utf8")).toBe("keep");
+      expect((await service.list()).history[0].status).toBe("rolled_back");
+    } finally { await fs.chmod(target, 0o666); }
+  });
+
+  it.runIf(process.platform === "win32")("recovers an interrupted batch on restart without overwriting external changes", async () => {
+    const service = new WorkspaceEditService(root);
+    const original = path.join(root, "before");
+    await fs.writeFile(original, "original");
+    await service.edit(directConfig(), { operationId: "interrupted", operations: [
+      { action: "replace", path: "before", content: "replacement", sha256: hash("original") },
+      { action: "create", path: "new.txt", content: "new" }
+    ] });
+    await service.close();
+    // Simulate termination after the final rename, before the applied checkpoint.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path.join(service.state, "changes.sqlite3"));
+    try { db.exec("UPDATE windows_changes SET status='publishing' WHERE id='interrupted'"); }
+    finally { db.close(); }
+    await fs.writeFile(path.join(root, "new.txt"), "user edit");
+    const restarted = new WorkspaceEditService(root);
+    await restarted.list();
+    expect(await fs.readFile(original, "utf8")).toBe("replacement");
+    await restarted.recover();
+    expect(await fs.readFile(original, "utf8")).toBe("original");
+    expect(await fs.readFile(path.join(root, "new.txt"), "utf8")).toBe("user edit");
+    expect((await restarted.list()).history[0]).toMatchObject({ status: "interrupted", conflicts: ["new.txt"] });
   });
 
   it.skipIf(process.env.RUN_E2E !== "1")("verifies the edited version and saves selected Docker output", async () => {

@@ -126,6 +126,7 @@ export type SessionInfo = {
   authenticated: boolean;
   defaultProjectRoot?: string;
   platform?: string;
+  relayDeployCommand?: string;
   version: string;
   studioPort: number;
   mcpDefaultPort: number;
@@ -208,6 +209,8 @@ export type EnvironmentInspection = {
   savedRelayBaseUrl?: string;
   savedRelayConnectorId?: string;
   savedRelayAuthMode?: RelayAuthMode;
+  publicRelayRenewal?: Partial<Record<SafetyMode, "authorization" | "capabilities">>;
+  relayAdminTokenOrigin?: string;
   status: BridgeStatusSnapshot;
 };
 
@@ -337,7 +340,7 @@ export type AddProjectPayload = {
 };
 
 export class StudioApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, public readonly code?: string) {
     super(message);
   }
 }
@@ -368,7 +371,7 @@ async function apiRequest<T>(urlPath: string, init: RequestInit = {}): Promise<T
   }
   if (!response.ok) {
     const message = typeof parsed?.error === "string" ? parsed.error : (text || `HTTP ${response.status}`);
-    throw new StudioApiError(response.status, message);
+    throw new StudioApiError(response.status, message, typeof parsed?.code === "string" ? parsed.code : undefined);
   }
   return (parsed ?? {}) as T;
 }
@@ -432,6 +435,13 @@ export function convertProjectModeApi(
 export function removeProjectApi(id: string, stopIfRunning = true): Promise<{ removed: StudioProject }> {
   return apiRequest(`/api/projects/${encodeURIComponent(id)}?stopIfRunning=${stopIfRunning ? "1" : "0"}`, {
     method: "DELETE"
+  });
+}
+
+export function openRelayDeployTerminal(desktopOAuth: boolean): Promise<{ opened: boolean }> {
+  return apiRequest("/api/relay/deploy-terminal", {
+    method: "POST",
+    body: JSON.stringify({ desktopOAuth })
   });
 }
 

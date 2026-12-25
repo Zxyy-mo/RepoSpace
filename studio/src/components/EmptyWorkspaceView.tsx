@@ -279,12 +279,12 @@ export function EmptyWorkspaceView({
                 仅在过滤敏感文件的无网副本中运行测试，无法写回原目录。
               </li>
               <li>
-                <strong className="font-medium text-foreground">沙箱 + 本地 Agent Handoff：</strong>
-                需另行安装并配置 Codex / Claude Code / Antigravity；关键操作可本机审批（受项目策略与 Agent 自身规则约束）。
+                <strong className="font-medium text-foreground">委派给本地 Agent</strong> ·
+                由选定的 Codex、Claude Code 或 Antigravity 在本机改代码，按项目和 Agent 的策略审批。
               </li>
               <li>
-                <strong className="font-medium text-foreground">工作区直改：</strong>
-                允许已授权客户端直接修改项目文件，无需逐次确认（支持撤销）。
+                <strong className="font-medium text-foreground">工作区直改</strong> ·
+                已授权的 MCP 客户端可直接修改或删除项目文件，Studio 不逐次询问。Windows 需本机 NTFS 目录，macOS 和 Linux 需 Python 3。
               </li>
               <li>本地 Agent 需另行安装、配置并启用。RepoSpace 不提供宿主机 Shell 或桌面遥控。</li>
             </ul>

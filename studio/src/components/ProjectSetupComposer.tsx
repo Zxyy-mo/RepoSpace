@@ -14,6 +14,7 @@ import {
   XCircle
 } from "lucide-react";
 import {
+  StudioApiError,
   addProjectApi,
   createSampleProjectApi,
   detectLocalProxyApi,
@@ -36,13 +37,13 @@ import {
   safetyShortLabel,
   tunnelShortLabel
 } from "@/lib/presets";
-import { deriveProjectName, isSampleProjectPath, safetyBadgeVariant, setupNextStepHint } from "@/lib/connection";
+import { deriveProjectName, directEditUnavailableReason, isSampleProjectPath, publicRelayAccess, safetyBadgeVariant, setupNextStepHint } from "@/lib/connection";
 import { cn } from "@/lib/utils";
-import { AccessModePicker, SafetyModePicker } from "./AccessModePicker";
-import { RelaySetupFields } from "./RelaySetupFields";
+import { AccessModePicker, DirectEditScope, SafetyModePicker } from "./AccessModePicker";
+import { RelayRenewalNotice, RelaySetupFields } from "./RelaySetupFields";
 import { Alert, Badge, Button, Input, Label, StatusDot } from "./ui";
 
-type ErrorField = "projectRoot" | "port" | "relayBaseUrl" | "relayUrlApproved" | "general";
+type ErrorField = "projectRoot" | "port" | "relayBaseUrl" | "relayUrlApproved" | "relayAdminToken" | "general";
 
 const SETUP_AGENTS: ReadonlyArray<{ id: AgentId; label: string }> = [
   { id: "agy", label: "Antigravity CLI" },
@@ -123,6 +124,7 @@ export function ProjectSetupComposer({
   const projectRootInputRef = React.useRef<HTMLInputElement>(null);
   const relayBaseUrlInputRef = React.useRef<HTMLInputElement>(null);
   const relayApproveCheckboxRef = React.useRef<HTMLInputElement>(null);
+  const relayTokenRef = React.useRef<HTMLInputElement>(null);
   const portInputRef = React.useRef<HTMLInputElement>(null);
 
   // Reset form strictly when resetKey or initialProjectRoot changes — never when background
@@ -178,6 +180,8 @@ export function ProjectSetupComposer({
           return relayBaseUrlInputRef.current;
         case "relayUrlApproved":
           return relayApproveCheckboxRef.current;
+        case "relayAdminToken":
+          return relayTokenRef.current;
         case "port":
           return portInputRef.current;
         default:
@@ -376,6 +380,10 @@ export function ProjectSetupComposer({
       reportError("projectRoot", "该路径不存在或不是文件夹，请检查后再继续。", true);
       return;
     }
+    if (safetyMode === "workspace-direct-edit" && directEditUnavailableReason(platform, currentInspection.directEditAvailable)) {
+      setAdvancedOpen(true);
+      return;
+    }
 
     const parsedPort = Number(port);
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
@@ -404,6 +412,10 @@ export function ProjectSetupComposer({
       }
       if (trimmedRelay && !relayUrlApproved) {
         reportError("relayUrlApproved", "请确认 Worker 地址属于你，或先清空地址再保存。", true);
+        return;
+      }
+      if (autoStart && publicRelayAccess(currentInspection, relayValues).needsToken) {
+        focusField("relayAdminToken");
         return;
       }
     }
@@ -435,6 +447,10 @@ export function ProjectSetupComposer({
       onCreated(result.project, autoStart);
     } catch (err) {
       if (gen !== genRef.current) return;
+      if (err instanceof StudioApiError && err.code === "RELAY_ADMIN_TOKEN_REQUIRED") {
+        reportError("relayAdminToken", err.message, true);
+        return;
+      }
       reportError("general", err instanceof Error ? err.message : "创建项目失败");
     } finally {
       if (gen === genRef.current) {
@@ -453,12 +469,17 @@ export function ProjectSetupComposer({
     inspection && (inspectedInput === trimmedRoot || inspection.projectRoot === trimmedRoot)
   );
   const dirReady = Boolean(hasCurrentInspection && inspection?.isDirectory);
+  const relayValues = { relayBaseUrl, relayConnectorId, safetyMode, relayAdminToken };
+  const relayAccess = publicRelayAccess(dirReady ? inspection : null, relayValues);
+  const needsToken = isPublicMode && relayUrlApproved && relayAccess.needsToken;
+  const directEditReason = directEditUnavailableReason(platform, dirReady ? inspection?.directEditAvailable : undefined);
+  const blocked = safetyMode === "workspace-direct-edit" && Boolean(directEditReason);
   const displayName = nameEditedByUser ? name.trim() || deriveProjectName(trimmedRoot) : deriveProjectName(trimmedRoot);
   const nextStepText = setupNextStepHint(clientPreset, safetyMode);
   const isBusy = submitting !== null || creatingSample || pickingDir;
 
   const primaryCtaLabel =
-    submitting === "start" ? "正在启动…" : isSample ? "启动隔离示例" : "创建并启动";
+    submitting === "start" ? "正在启动…" : needsToken ? "填写管理令牌" : isSample ? "启动隔离示例" : "创建并启动";
 
   const body = (
     <div className="space-y-5 [overflow-wrap:anywhere]">
@@ -640,7 +661,7 @@ export function ProjectSetupComposer({
 
         <AccessModePicker name={`setup-client-family-${mode}`} value={clientPreset} onChange={applyPreset} />
 
-        {!isPublicMode && (
+        {!isPublicMode && !blocked && (
           <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
             <span>{nextStepText}</span>
@@ -650,6 +671,8 @@ export function ProjectSetupComposer({
         {isPublicMode && (
           <RelaySetupFields
             context="setup"
+            access={relayAccess}
+            tokenRef={relayTokenRef}
             values={{ relayBaseUrl, relayUrlApproved, relayAdminToken }}
             urlRef={relayBaseUrlInputRef}
             approvalRef={relayApproveCheckboxRef}
@@ -658,7 +681,7 @@ export function ProjectSetupComposer({
               setRelayBaseUrl(next.relayBaseUrl);
               setRelayUrlApproved(next.relayUrlApproved);
               setRelayAdminToken(next.relayAdminToken);
-              if (fieldError?.field === "relayBaseUrl" || fieldError?.field === "relayUrlApproved") setFieldError(null);
+              if (fieldError?.field === "relayBaseUrl" || fieldError?.field === "relayUrlApproved" || fieldError?.field === "relayAdminToken") setFieldError(null);
             }}
           />
         )}
@@ -688,14 +711,20 @@ export function ProjectSetupComposer({
             <legend className="mb-1 text-xs font-medium text-foreground">
               权限与安全模式（按项目独立，默认极致只读）
             </legend>
-            <SafetyModePicker name={`setup-safety-${mode}`} value={safetyMode} onChange={setSafetyMode} />
+            <SafetyModePicker
+              name={`setup-safety-${mode}`}
+              value={safetyMode}
+              directEditDisabledReason={directEditReason}
+              onChange={setSafetyMode}
+            />
 
             {safetyMode === "sandbox-plus-handoff" && (
               <div className="mt-2 space-y-2.5 rounded-xl border border-border bg-secondary/30 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                     <Bot className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                    <span>本机 Agent（勾选后启用）</span>
+                    <span>选择执行任务的本地 Agent</span>
+                    <Badge variant="outline">已选 {Object.keys(handoffAgents).length} 项</Badge>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {agentScan && SETUP_AGENTS.some(({ id }) => agentScan.agents[id]?.found) && (
@@ -715,18 +744,26 @@ export function ProjectSetupComposer({
                     </Button>
                   </div>
                 </div>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {Object.keys(handoffAgents).length === 0
+                    ? "勾选后，Studio 才能将任务交给对应的 Agent。也可以稍后在「模式配置」中指定路径。"
+                    : "在「任务审批」中查看进度和处理请求。项目或 Agent 已允许的操作可能直接执行。"}
+                </p>
                 {agentScanError && <p className="text-xs text-destructive">{agentScanError}</p>}
                 <div className="space-y-1.5">
                   {SETUP_AGENTS.map(({ id, label }) => {
                     const found = agentScan?.agents[id]?.found ?? false;
                     const detectedPath = agentScan?.agents[id]?.path;
-                    const checked = Boolean(handoffAgents[id]);
+                    const selectedPath = handoffAgents[id];
+                    const checked = Boolean(selectedPath);
+                    const canSelect = checked || (found && Boolean(detectedPath));
+                    const needsReview = checked && !scanningAgents && selectedPath !== detectedPath;
                     return (
                       <label
                         key={id}
                         className={cn(
                           "flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
-                          found
+                          canSelect
                             ? checked
                               ? "cursor-pointer border-brand-border bg-card"
                               : "cursor-pointer border-border bg-background/60 hover:bg-hover"
@@ -736,22 +773,22 @@ export function ProjectSetupComposer({
                         <input
                           type="checkbox"
                           className="mt-0.5 size-3.5 rounded"
-                          disabled={!found || !detectedPath}
+                          disabled={!canSelect}
                           checked={checked}
                           onChange={(e) => toggleAgent(id, detectedPath, e.target.checked)}
                         />
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium text-foreground">{label}</span>
-                            <Badge variant={found ? "success" : "outline"}>
-                              {scanningAgents && !agentScan ? "检测中" : found ? "已检测到" : "未检测到"}
+                            <Badge variant={needsReview ? "warning" : found ? "success" : "outline"}>
+                              {needsReview ? "原路径待核对" : scanningAgents && !agentScan ? "检测中" : found ? "已检测到" : "未检测到"}
                             </Badge>
                           </span>
                           <span
                             className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
-                            title={detectedPath ?? "未检测到"}
+                            title={selectedPath ?? detectedPath}
                           >
-                            {detectedPath ?? "未在本机检测到；安装后可在「模式配置」手动指定路径"}
+                            {selectedPath ?? detectedPath ?? (scanningAgents ? "正在查找可执行文件…" : "安装后可重新扫描")}
                           </span>
                         </span>
                       </label>
@@ -761,21 +798,10 @@ export function ProjectSetupComposer({
               </div>
             )}
 
-            {safetyMode === "workspace-direct-edit" && (
-              <div className="space-y-1 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
-                <p className="break-all">
-                  可写目录：
-                  <code className="font-mono text-foreground">
-                    {inspection?.projectRoot ?? (trimmedRoot || "未选择")}
-                  </code>
-                </p>
-                {inspection?.directEditAvailable === false && (
-                  <p className="text-status-warning">
-                    当前目录无法启用直改。请确认本机有 Python 3，且项目目录独立于运行中的 RepoSpace 安装。
-                  </p>
-                )}
-              </div>
+            {safetyMode === "workspace-direct-edit" && dirReady && !blocked && (
+              <DirectEditScope root={inspection?.projectRoot ?? trimmedRoot} />
             )}
+            {isPublicMode && relayUrlApproved && !blocked && <RelayRenewalNotice access={relayAccess} />}
           </fieldset>
 
           {/* Name & Port */}
@@ -884,6 +910,11 @@ export function ProjectSetupComposer({
 
   const footer = (
     <div className="w-full min-w-0 space-y-3">
+      {blocked && (
+        <p role="alert" className="text-xs text-status-warning">
+          工作区直改不可用，请在「权限模式与高级设置」中选择其他模式。
+        </p>
+      )}
       {fieldError && (!renderModal || fieldError.field === "general") && (
         <Alert
           variant="destructive"
@@ -952,7 +983,7 @@ export function ProjectSetupComposer({
             variant={saveForLater ? "default" : "outline"}
             size="default"
             loading={submitting === "save"}
-            disabled={isBusy || !trimmedRoot}
+            disabled={isBusy || !trimmedRoot || blocked}
             title={!trimmedRoot ? "请先选择项目文件夹或试用隔离示例" : undefined}
             onClick={() => void handleSubmit(false)}
           >
@@ -964,12 +995,12 @@ export function ProjectSetupComposer({
               type="button"
               size="default"
               loading={submitting === "start"}
-              disabled={isBusy || !trimmedRoot}
+              disabled={isBusy || !trimmedRoot || blocked}
               title={!trimmedRoot ? "请先选择项目文件夹或试用隔离示例" : undefined}
               className="max-sm:w-full"
               onClick={() => void handleSubmit(true)}
             >
-              {submitting !== "start" && <Play className="size-3.5" aria-hidden="true" />}
+              {submitting !== "start" && !needsToken && <Play className="size-3.5" aria-hidden="true" />}
               {primaryCtaLabel}
             </Button>
           )}

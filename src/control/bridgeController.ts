@@ -28,7 +28,7 @@ import { openWindowsStopTarget, windowsProcessCommand } from "../utils/windowsPr
 import { windowsDirectory } from "../utils/windowsFiles.js";
 import {
   DEFAULT_RELAY_ADMIN_TOKEN_ENV, DEFAULT_RELAY_PAIRING_SECRET_ENV, RelayAuthModeSchema, RelayConnectorStateSchema,
-  addsRelayCapabilities, assertRelayAuth, historicalCapabilities, relayCapabilities, rotatedCredentials,
+  addsRelayCapabilities, assertRelayAuth, expandsRelayAccess, relayCapabilities, rotatedCredentials,
   type RelayCapability, type RelayConnectorState
 } from "./relayAuthorization.js";
 import { codexWorkerCommand } from "./runtimeCommands.js";
@@ -453,6 +453,8 @@ export type EnvironmentInspection = {
   savedRelayBaseUrl?: string;
   savedRelayConnectorId?: string;
   savedRelayAuthMode?: RelayAuthMode;
+  publicRelayRenewal?: Partial<Record<SafetyMode, "authorization" | "capabilities">>;
+  relayAdminTokenOrigin?: string;
   status: BridgeStatusSnapshot;
 };
 
@@ -1672,8 +1674,7 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
   );
   if (existingRelayState?.authMode === "oauth") {
     const requested = relayCapabilities(rotateConfig);
-    const authorized = existingRelayState.authorizedCapabilities ?? historicalCapabilities(existingRuntimeConfig, existingRelayState);
-    if (addsRelayCapabilities(authorized, requested) || requested.join() !== relayCapabilities(existingRuntimeConfig).join()) {
+    if (expandsRelayAccess(existingRelayState, existingRuntimeConfig, requested) || requested.join() !== relayCapabilities(existingRuntimeConfig).join()) {
       throw new Error("Use bridge restart to change OAuth capabilities before rotating the pairing secret.");
     }
   }
@@ -1709,6 +1710,31 @@ async function rotateBridgeUnlocked(options: BridgeStartOptions): Promise<Bridge
   );
 }
 
+// Local preview only. Startup still checks the actual runtime capabilities under the project lock.
+function previewPublicRelayRenewal(
+  relay: RelayConnectorState, saved: RuntimeConfig | undefined, preserveConfig: boolean
+): NonNullable<EnvironmentInspection["publicRelayRenewal"]> {
+  const renewal: NonNullable<EnvironmentInspection["publicRelayRenewal"]> = {};
+  for (const safetyMode of SafetyModeSchema.options) {
+    if (relay.authMode !== "oauth" || !relay.authGeneration) {
+      renewal[safetyMode] = "authorization";
+      continue;
+    }
+    const defaults = applyPresetDefaults({ clientPreset: "public", safetyMode });
+    const requested = relayCapabilities({
+      safetyMode,
+      policy: { allowExec: defaults.allowExec === true },
+      codexHandoff: { enabled: defaults.codexHandoff === true },
+      extensions: {
+        enabled: preserveConfig && Boolean(saved?.extensions.enabled),
+        hostMcpEnabled: defaults.hostMcpEnabled !== false && Boolean(saved?.extensions.hostMcpEnabled)
+      }
+    });
+    if (expandsRelayAccess(relay, saved, requested)) renewal[safetyMode] = "capabilities";
+  }
+  return renewal;
+}
+
 export async function inspectEnvironment(
   projectRootInput: string,
   options: { includeSecret?: boolean } = {}
@@ -1732,7 +1758,7 @@ export async function inspectEnvironment(
   ]);
 
   const runtimeEntry = path.join(REPO_ROOT, "dist", "index.js");
-  const configExists = await readRuntimeConfigIfExists(projectRoot, stateDir) !== undefined;
+  const savedConfig = await readRuntimeConfigIfExists(projectRoot, stateDir);
   return {
     projectRoot,
     exists,
@@ -1744,11 +1770,15 @@ export async function inspectEnvironment(
     dockerRunning: dockerStatus.running,
     cloudflaredInstalled: commandExists("cloudflared"),
     runtimeBuilt: fsSync.existsSync(runtimeEntry),
-    hasExistingConfig: configExists,
+    hasExistingConfig: savedConfig !== undefined,
     hasRelayState: Boolean(relayState?.connectorId && relayState?.relayBaseUrl),
     savedRelayBaseUrl: relayState?.relayBaseUrl,
     savedRelayConnectorId: relayState?.connectorId,
     savedRelayAuthMode: relayState?.authMode,
+    publicRelayRenewal: relayState
+      ? previewPublicRelayRenewal(relayState, savedConfig, status.running && status.managedBy !== "cli")
+      : undefined,
+    relayAdminTokenOrigin: process.env[DEFAULT_RELAY_ADMIN_TOKEN_ENV]?.trim() ? getEnvTrustedRelayBaseUrl() : undefined,
     status
   };
 }
@@ -2137,6 +2167,8 @@ export function getEnvTrustedRelayBaseUrl(): string | undefined {
   }
 }
 
+export class MissingRelayAdminTokenError extends Error {}
+
 function resolveRelayAdminCredential(
   target: { normalizedUrl: string; origin: string },
   options: BridgeStartOptions,
@@ -2170,7 +2202,7 @@ function resolveRelayAdminCredential(
 
   const inheritedToken = process.env[adminTokenEnv]?.trim();
   if (!inheritedToken) {
-    throw new Error(
+    throw new MissingRelayAdminTokenError(
       `Missing relay admin token (${adminTokenEnv}). Provide it via environment variable or Studio form before managing Worker Relay connectors.`
     );
   }
@@ -2256,10 +2288,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     (!wantConnectorId || wantConnectorId === existing.connectorId)
   ) {
     // A pre-upgrade managed config is evidence only for its own connector and generation.
-    const authorized = existing.authorizedCapabilities ?? (desiredAuthMode === "oauth"
-      ? historicalCapabilities(savedRuntime, existing)
-      : []);
-    const expanded = desiredAuthMode === "oauth" && addsRelayCapabilities(authorized, capabilities);
+    const expanded = desiredAuthMode === "oauth" && expandsRelayAccess(existing, savedRuntime, capabilities);
     const local = { ...existing, relayBaseUrl: target.normalizedUrl, pairingSecretEnv, adminTokenEnv,
       authorizedCapabilities: desiredAuthMode === "oauth" ? capabilities : undefined };
     const capabilitiesChanged = local.authorizedCapabilities?.join() !== existing.authorizedCapabilities?.join();

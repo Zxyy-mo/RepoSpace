@@ -42,11 +42,11 @@ import {
   safetyShortLabel,
   tunnelShortLabel
 } from "@/lib/presets";
-import { cliStartGuidanceCommand } from "@/lib/connection";
+import { cliStartGuidanceCommand, directEditUnavailableReason, publicRelayAccess } from "@/lib/connection";
 import { WorkspaceEditHistory } from "./WorkspaceEditHistory";
 import { HandoffWorker } from "./HandoffWorker";
-import { AccessModePicker, SafetyModePicker } from "./AccessModePicker";
-import { RelaySetupFields } from "./RelaySetupFields";
+import { AccessModePicker, DirectEditScope, SafetyModePicker } from "./AccessModePicker";
+import { RelayRenewalNotice, RelaySetupFields } from "./RelaySetupFields";
 import { cn } from "@/lib/utils";
 import { Alert, Button, CodeBlock, Input, Label, Select, StatusDot } from "./ui";
 
@@ -81,6 +81,7 @@ export function ConfigTab({
   inspecting,
   busyAction,
   dirty,
+  relayTokenRef,
   nativePickerSupported,
   platform,
   onChange,
@@ -100,6 +101,7 @@ export function ConfigTab({
   inspecting: boolean;
   busyAction: "start" | "stop" | "rotate" | "export" | "save" | "convert" | null;
   dirty: boolean;
+  relayTokenRef?: React.Ref<HTMLInputElement>;
   nativePickerSupported?: boolean;
   platform?: string;
   onChange: (patch: Partial<ConfigFormValues>) => void;
@@ -118,6 +120,8 @@ export function ConfigTab({
   const isHistorical = !isCliProject && isHistoricalAdvancedProject(project);
   const isReadOnlyMode = isCliProject || isHistorical || isCliOverride;
   const isPublicMode = isPublicPreset(values.clientPreset);
+  const directEditReason = directEditUnavailableReason(platform, inspection?.directEditAvailable);
+  const blocked = values.safetyMode === "workspace-direct-edit" && Boolean(directEditReason);
 
   const [convertTarget, setConvertTarget] = React.useState<StudioAccessMode>("local-cli");
   const [detectingProxy, setDetectingProxy] = React.useState(false);
@@ -325,8 +329,8 @@ export function ConfigTab({
                   </div>
                 )}
 
-                {inspection?.directEditAvailable !== false && (
-                  <WorkspaceEditHistory key={project.id} projectId={project.id} />
+                {!directEditReason && (
+                  <WorkspaceEditHistory key={project.id} projectId={project.id} directMode={project.safetyMode === "workspace-direct-edit"} />
                 )}
               </div>
             </ConfigSection>
@@ -371,13 +375,17 @@ export function ConfigTab({
   }
 
   const needsRelay = isPublicMode && (!normalizeUrlOrigin(values.relayBaseUrl) || !values.relayUrlApproved);
+  const relayAccess = publicRelayAccess(inspection, values);
+  const needsToken = isPublicMode && !needsRelay && relayAccess.needsToken;
   const saveStatusText = needsRelay
     ? "启动前请填写并确认中继地址"
-    : dirty
-      ? "有未保存的配置更改"
-      : isRunning
-        ? "当前配置已生效，服务运行中"
-        : "服务已停止";
+    : needsToken
+      ? (relayAccess.renew ? "更新授权需要 Worker 管理令牌" : "首次配对需要 Worker 管理令牌")
+      : dirty
+        ? "有未保存的配置更改"
+        : isRunning
+          ? "当前配置已生效，服务运行中"
+          : "服务已停止";
 
   return (
     <form onSubmit={onApplyAndStart} className="flex flex-col lg:min-h-0 lg:flex-1" noValidate>
@@ -389,7 +397,7 @@ export function ConfigTab({
             title="项目目录与本机环境"
             description={
               <>
-                AI 仅能访问此目录，默认屏蔽{" "}
+                MCP 文件工具仅访问此目录，默认屏蔽{" "}
                 <code className="font-mono">.env / .ssh / .aws / .secure-mcp</code>。
               </>
             }
@@ -460,10 +468,8 @@ export function ConfigTab({
                     relayUrlApproved: values.relayUrlApproved,
                     relayAdminToken: values.relayAdminToken
                   }}
-                  paired={
-                    inspection?.hasRelayState &&
-                    normalizeUrlOrigin(inspection.savedRelayBaseUrl ?? "") === normalizeUrlOrigin(values.relayBaseUrl)
-                  }
+                  access={relayAccess}
+                  tokenRef={relayTokenRef}
                   onChange={onChange}
                 >
                   {inspection?.savedRelayBaseUrl &&
@@ -584,25 +590,17 @@ export function ConfigTab({
               <SafetyModePicker
                 name="cfgSafetyMode"
                 value={values.safetyMode}
+                directEditDisabledReason={directEditReason}
                 onChange={(safetyMode) => onChange({ safetyMode })}
               />
-              {values.safetyMode === "workspace-direct-edit" && (
-                <div className="space-y-1 pt-1 text-xs text-muted-foreground">
-                  <p className="break-all">
-                    可写目录 <code className="font-mono text-foreground">{project.projectRoot}</code>
-                  </p>
-                  {inspection?.directEditAvailable === false && (
-                    <p className="text-status-warning">
-                      当前目录无法启用直改。请使用 macOS 或 Linux、可用的 Python 3，且项目目录需独立于运行中的 RepoSpace
-                      安装。
-                    </p>
-                  )}
-                </div>
+              {values.safetyMode === "workspace-direct-edit" && !blocked && (
+                <DirectEditScope root={project.projectRoot} />
               )}
+              {isPublicMode && !needsRelay && !blocked && <RelayRenewalNotice access={relayAccess} />}
             </fieldset>
             {values.safetyMode === "sandbox-plus-handoff" && (
               <HandoffWorker
-                key={project.id}
+                key={`handoff-${project.id}`}
                 projectRoot={project.projectRoot}
                 paths={values.handoffAgents}
                 nativePickerSupported={nativePickerSupported}
@@ -612,8 +610,12 @@ export function ConfigTab({
                 onChange={(handoffAgents) => onChange({ handoffAgents })}
               />
             )}
-            {inspection?.directEditAvailable !== false && (
-              <WorkspaceEditHistory key={project.id} projectId={project.id} />
+            {!directEditReason && (
+              <WorkspaceEditHistory
+                key={`edits-${project.id}`}
+                projectId={project.id}
+                directMode={values.safetyMode === "workspace-direct-edit"}
+              />
             )}
           </ConfigSection>
 
@@ -732,7 +734,7 @@ export function ConfigTab({
           <div role="status" className="flex min-w-0 items-center gap-2 text-xs">
             <StatusDot tone={dirty ? "warning" : isRunning ? "success" : "neutral"} />
             <span className={cn("truncate", dirty ? "font-medium text-foreground" : "text-muted-foreground")}>
-              {saveStatusText}
+              {blocked ? "工作区直改不可用，请选择其他权限模式" : saveStatusText}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -754,7 +756,7 @@ export function ConfigTab({
                 variant="outline"
                 size="sm"
                 loading={busyAction === "save"}
-                disabled={busyAction !== null || status?.legacyBridge || !dirty}
+                disabled={blocked || busyAction !== null || status?.legacyBridge || !dirty}
                 onClick={onSaveOnly}
               >
                 {busyAction !== "save" && <Save className="size-3.5" aria-hidden="true" />}
@@ -765,11 +767,11 @@ export function ConfigTab({
               type="submit"
               size="sm"
               loading={busyAction === "start"}
-              disabled={needsRelay || busyAction !== null || status?.legacyBridge}
+              disabled={blocked || needsRelay || busyAction !== null || status?.legacyBridge}
               className="shrink-0"
             >
-              {busyAction !== "start" && <Play className="size-3.5" aria-hidden="true" />}
-              {busyAction === "start" ? "正在应用…" : isRunning ? "保存并重启" : "保存并启动"}
+              {busyAction !== "start" && !needsToken && <Play className="size-3.5" aria-hidden="true" />}
+              {busyAction === "start" ? "正在应用…" : needsToken ? "填写管理令牌" : isRunning ? "保存并重启" : "保存并启动"}
             </Button>
           </div>
         </div>

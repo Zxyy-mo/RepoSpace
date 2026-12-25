@@ -506,7 +506,7 @@ export function RelayOAuthPanel({
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {parsedRedirects.uris.length > 0
                   ? `已解析 ${parsedRedirects.uris.length} 条精确 HTTPS 回调（将锁定仅允许所列回调）。`
-                  : "留空时默认放行 Google 受信回调模式（用于 Gemini Additional settings 手动凭据）。"}
+                  : "为 Gemini 手动注册时可留空，Worker 会校验 Google 受信回调地址。"}
               </p>
             </div>
 

@@ -38,6 +38,7 @@ describe("deploy_relay.mjs helpers", () => {
     expect(parseRelayDeployArgs([])).toEqual({
       help: false,
       checkOnly: false,
+      dryRun: false,
       install: false,
       noSecrets: false,
       rotateSecrets: false,

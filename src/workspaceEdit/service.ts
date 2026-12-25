@@ -9,6 +9,8 @@ import { ensurePrivateHandoffDirectory, isInside } from "../codexHandoff/private
 import { StructuredToolError } from "../policy/errors.js";
 import { SECRET_DIRECTORY_NAMES, SECRET_ENV_FILE_NAMES, SECRET_FILE_NAMES } from "../policy/pathPolicy.js";
 import { projectServiceStatePath } from "../utils/serviceState.js";
+import { checkWindowsEditRoot } from "../utils/windowsFiles.js";
+import { windowsEdit } from "./windowsJournal.js";
 
 const editPath = z.string().min(1).max(1024);
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
@@ -31,6 +33,16 @@ export const persistSandboxSchema = {
   operationId: operationId.optional()
 };
 const inputSchema = z.object(workspaceEditSchema);
+export type EditOperation = z.infer<typeof inputSchema>["operations"][number];
+type Snapshot = { snapshot: string; paths: string[] };
+export type CopyRequest = Snapshot & { action: "snapshot"; maxBytes: number; maxEntries: number };
+export type PublishRequest = Snapshot & { action: "publish_snapshot"; baseline: Record<string, string> };
+export type EditMutation = { operationId: string; fingerprint: string } & (
+  | { action: "edit"; operations: EditOperation[] }
+  | { action: "undo"; changeId: string }
+  | PublishRequest
+);
+export type EditRequest = EditMutation | CopyRequest | { action: "recover" } | { action: "list" } | { action: "detail"; changeId: string };
 export type PersistOptions = z.infer<z.ZodObject<typeof persistSandboxSchema>>;
 export type EditReceipt = {
   changeId: string;
@@ -70,9 +82,13 @@ export class WorkspaceEditService {
   readonly root: string;
   readonly state: string;
   readonly identity: [string, string];
-  private python: string;
+  private python?: string;
 
   constructor(workspaceRoot: string, authorizedIdentity?: [string, string]) {
+    if (process.platform === "win32") {
+      try { checkWindowsEditRoot(workspaceRoot); }
+      catch { throw unavailable("Windows 工作区直改需要本机 NTFS 磁盘上的可写目录，路径中不能包含链接或重解析点。"); }
+    }
     this.root = realpathSync(workspaceRoot);
     this.state = projectServiceStatePath(this.root, "workspace-edits");
     if (isInside(this.root, this.state)) throw unavailable("Edit history must be stored outside the workspace.");
@@ -82,6 +98,12 @@ export class WorkspaceEditService {
     this.identity = [stat.dev.toString(), stat.ino.toString()];
     if (authorizedIdentity && authorizedIdentity.some((value, index) => value !== this.identity[index])) {
       throw unavailable("The authorized workspace directory changed.");
+    }
+    if (process.platform === "win32") {
+      if (isInside(this.root, realpathSync(installation)) || isInside(this.root, realpathSync(process.execPath))) {
+        throw unavailable("工作区不能包含正在运行的 RepoSpace 或 Node.js。");
+      }
+      return;
     }
     if (!existsSync(helper) || isInside(this.root, realpathSync(helper))) throw unavailable();
     const python = pythonFor(this.root);
@@ -141,7 +163,7 @@ export class WorkspaceEditService {
       operationId: operationId.parse(id), fingerprint: "undo:" + changeId });
   }
 
-  async mutate(input: Record<string, unknown>) {
+  async mutate(input: EditMutation) {
     const receipt = await this.call<EditReceipt>(input);
     if (receipt.status !== "applied") throw new StructuredToolError({
       code: "EDIT_INTERRUPTED", category: "runtime", message: "The edit was interrupted. Check the recorded paths before retrying.",
@@ -150,14 +172,14 @@ export class WorkspaceEditService {
     return receipt;
   }
 
-  async call<T = unknown>(input: Record<string, unknown>): Promise<T> {
+  async call<T = unknown>(input: EditRequest): Promise<T> {
     this.assertOpen();
     await ensurePrivateHandoffDirectory(this.root, this.state);
     this.assertOpen();
     if (this.active.size >= 8) throw new StructuredToolError({
       code: "EDIT_BUSY", category: "runtime", message: "This workspace is busy. Retry with the same operation ID.", retryable: true
     });
-    const operation = this.invoke<T>({
+    const operation = process.platform === "win32" ? windowsEdit(this, input) as Promise<T> : this.invoke<T>({
       ...input, root: this.root, state: this.state, identity: this.identity, ownerPid: process.pid,
       blockedDirs: [...SECRET_DIRECTORY_NAMES, ".git"], blockedFiles: [...SECRET_FILE_NAMES], envFileNames: SECRET_ENV_FILE_NAMES
     });
@@ -171,7 +193,7 @@ export class WorkspaceEditService {
 
   private invoke<T>(input: Record<string, unknown>) {
     return new Promise<T>((resolve, reject) => {
-      const child = spawn(this.python, ["-I", helper], { cwd: installation, env, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(this.python!, ["-I", helper], { cwd: installation, env, stdio: ["pipe", "pipe", "pipe"] });
       const timeout = setTimeout(() => child.kill("SIGKILL"), 120_000);
       const output: Buffer[] = [];
       let diagnostics = Buffer.alloc(0);

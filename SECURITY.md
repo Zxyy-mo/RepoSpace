@@ -58,6 +58,17 @@ Review and pin every configured MCP server as a trusted host dependency.
 
 Keep raw terminal output out of public issues, CI logs and screen recordings.
 
+## Windows Studio permissions
+
+Studio checks `%USERPROFILE%\.repospace` before loading private settings. If the
+current user owns the directory and its protected ACL matches the RepoSpace
+default plus one explicit inheritable read or read-and-execute grant, Studio
+removes that extra grant and verifies the result. Windows updates inherited
+permissions on child items. Studio also checks the directory when reopening
+the default project registry. Custom registry paths, explicit file grants,
+other accounts' write access and ACLs with deny rules are excluded from repair.
+If access is refused, review **Properties → Security** on the reported path.
+
 ## Reporting security issues
 
 Please report vulnerabilities privately through
@@ -68,8 +79,12 @@ Share only the sanitized log excerpts needed to reproduce the issue.
 ## Direct workspace edit
 
 `workspace-direct-edit` grants project-authorized MCP clients immediate file
-write access to the configured workspace. The local write boundary uses
-descriptor-relative operations and checks the workspace directory identity.
+write access to the configured workspace. The local writer checks the workspace
+directory identity and uses descriptor-relative operations on Linux and macOS.
+On Windows it requires a fixed local NTFS volume, holds directory handles during
+publication, and uses handle-based rename and deletion. Use a project directory
+you control. Revision checks do not lock out independent local applications
+across a whole batch. Recovery reports conflicting files for manual review.
 Git metadata, secret-like paths, symbolic links, files with multiple hard links,
 nested mounts and special files are excluded. A private change journal outside
 the project records recovery data. The active mode suppresses the host MCP

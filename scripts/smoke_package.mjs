@@ -66,9 +66,11 @@ try {
   const { stdout } = await exec("npm", ["pack", "--json", "--foreground-scripts=false", "--pack-destination", root]);
   // npm 8 can prepend lifecycle output even with --json.
   const [packed] = JSON.parse(stdout.slice(stdout.lastIndexOf("\n[\n") + 1));
-  const allowed = /^(?:bin\/|dist\/|studio\/dist\/|examples\/first-project\/note\.txt$|scripts\/workspace_edit\.py$|(?:LICENSE|README\.md|README\.zh-CN\.md|SECURITY\.md|SOURCES\.md|package\.json)$)/;
+  const allowed = /^(?:bin\/|dist\/|studio\/dist\/|examples\/first-project\/note\.txt$|scripts\/(?:workspace_edit\.py|deploy_relay\.mjs)$|relay\/(?:src\/[\w-]+\.ts|package(?:-lock)?\.json|wrangler\.toml|README\.md)$|(?:LICENSE|README\.md|README\.zh-CN\.md|SECURITY\.md|SOURCES\.md|package\.json)$)/;
   for (const { path: file } of packed.files) assert.match(file, allowed);
   for (const required of ["bin/repospace.mjs", "studio/dist/index.html", "dist/index.js", "scripts/workspace_edit.py",
+    "scripts/deploy_relay.mjs", "bin/relay-terminal.mjs", "relay/wrangler.toml", "relay/src/worker.ts",
+    "relay/package-lock.json", "dist/relay-console/index.html", "dist/relay-console/_headers",
     "examples/first-project/note.txt", "README.md", "README.zh-CN.md", "LICENSE", "SECURITY.md", "SOURCES.md"]) {
     assert.ok(packed.files.some(file => file.path === required), "Missing " + required);
   }
@@ -95,6 +97,13 @@ try {
   assert.equal((await npx("--version")).stdout.trim(), packed.version);
   await assert.rejects(npx("doctor", "--env-file", "absent"), { code: 1, stderr: /repospace doctor/ });
   assert.match(await run("--help"), /Worker Relay/);
+  assert.match((await npx("relay", "deploy", "--help")).stdout, /--desktop-oauth/);
+  assert.match(await run("relay", "deploy", "--check-only"), /bundled/);
+  const dryRun = await exec(cli, ["relay", "deploy", "--desktop-oauth", "--dry-run"], {
+    cwd, env: { ...env, WRANGLER_SEND_METRICS: "false" }, timeout: 120_000
+  });
+  assert.match(dryRun.stdout, /RELAY_OAUTH_ALLOW_LOOPBACK_REDIRECTS/);
+  assert.deepEqual(await fs.readdir(path.join(env.HOME, ".repospace", "deploy")), []);
   assert.equal(JSON.parse(await run("doctor", "--json")).ok, true);
   await assert.rejects(run("doctor", "--env-file", "absent"), { code: 1 });
   console.log("Read-only installation passed version, help and doctor");

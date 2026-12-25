@@ -245,7 +245,10 @@ export function ConnectTab({
     managedBy: activeManagedBy,
     relayAuthMode: activeRelayAuthMode
   });
-  const firstPrompts = React.useMemo(() => firstPromptsForProject(project.projectRoot), [project.projectRoot]);
+  const firstPrompts = React.useMemo(
+    () => firstPromptsForProject(project.projectRoot, activeSafetyMode),
+    [project.projectRoot, activeSafetyMode]
+  );
   const startedTime = formatStartedTime(status?.startedAt);
   const relayUnattached = Boolean(isRunning && status?.tunnelMode === "worker-relay" && status.relayAttached === false);
 
@@ -569,15 +572,9 @@ export function ConnectTab({
                 <strong className="font-medium text-foreground">{extraReq.label}：</strong>
                 {extraReq.detail}
               </p>
-              <p
-                className={cn(
-                  "leading-relaxed",
-                  (activeSafetyMode === "workspace-direct-edit" || activeSafetyMode === "sandbox-plus-handoff") &&
-                    "font-medium text-status-warning"
-                )}
-              >
-                {safetyScopeSummary(activeSafetyMode)}
-              </p>
+              {(activeSafetyMode === "read-only-strict" || activeSafetyMode === "read-only-sandbox") && (
+                <p className="leading-relaxed">{safetyScopeSummary(activeSafetyMode)}</p>
+              )}
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <CopyButton value={project.projectRoot} label="复制目录路径" size="xs" />
                 <Button variant="outline" size="xs" onClick={onGoConfig}>
