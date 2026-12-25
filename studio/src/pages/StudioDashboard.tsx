@@ -1,20 +1,10 @@
 import * as React from "react";
-import { EmptyState, WorkspaceIllustration } from "@/components/Brand";
 import {
   BellRing,
   Bot,
-  ChevronDown,
-  FolderOpen,
-  FlaskConical,
-  Inbox,
-  KeyRound,
-  Play,
   RefreshCw,
-  Rocket,
   ShieldCheck,
   SlidersHorizontal,
-  Square,
-  Terminal,
   Trash2,
   X
 } from "lucide-react";
@@ -55,39 +45,85 @@ import {
   normalizeUrlOrigin,
   presetFormPatch,
   presetSettingsToForm,
-  presetShortLabel,
-  projectModeSummaryLabel,
-  safetyShortLabel
+  presetShortLabel
 } from "@/lib/presets";
 import { auditHint, currentExport, isOAuthRelaySession, type ProjectExport } from "@/lib/connection";
 import { useColorScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { useApprovalAlerts, useHandoff } from "@/lib/handoff";
-import { AddProjectWizardModal } from "@/components/AddProjectWizardModal";
-import { ApprovalCenter, kindMeta, providerLabel } from "@/components/ApprovalCenter";
-import { AuditTab } from "@/components/AuditTab";
-import { ConfigTab, type ConfigFormValues } from "@/components/ConfigTab";
+import { PROVIDER_LABEL, useApprovalAlerts, useHandoff } from "@/lib/handoff";
+import { EmptyState } from "@/components/Brand";
+import { CommandPalette } from "@/components/CommandPalette";
+import type { ConfigFormValues } from "@/components/ConfigTab";
 import { ConnectTab } from "@/components/ConnectTab";
-import { MultiExportModal } from "@/components/MultiExportModal";
-import { ProjectSetupComposer } from "@/components/ProjectSetupComposer";
+import { EmptyWorkspaceView } from "@/components/EmptyWorkspaceView";
 import { ProjectSidebar } from "@/components/ProjectSidebar";
-import { Alert, Badge, Button, Input, ModalDialog, PanelErrorBoundary, StatusDot } from "@/components/ui";
+import { ToastViewport, type ToastNotice } from "@/components/ToastViewport";
+import { WORKSPACE_TABS, WorkspaceHeader, type WorkspaceTab } from "@/components/WorkspaceHeader";
+import { Alert, Badge, Button, ModalDialog, PanelErrorBoundary, Skeleton } from "@/components/ui";
 
-type WorkspaceTab = "connect" | "approvals" | "config" | "audit";
+const LazyApprovalCenter = React.lazy(() =>
+  import("@/components/ApprovalCenter").then((mod) => ({ default: mod.ApprovalCenter }))
+);
+const LazyConfigTab = React.lazy(() =>
+  import("@/components/ConfigTab").then((mod) => ({ default: mod.ConfigTab }))
+);
+const LazyAuditTab = React.lazy(() =>
+  import("@/components/AuditTab").then((mod) => ({ default: mod.AuditTab }))
+);
+const LazyAddProjectWizardModal = React.lazy(() =>
+  import("@/components/AddProjectWizardModal").then((mod) => ({ default: mod.AddProjectWizardModal }))
+);
+const LazyMultiExportModal = React.lazy(() =>
+  import("@/components/MultiExportModal").then((mod) => ({ default: mod.MultiExportModal }))
+);
 
 type NoticeVariant = "success" | "destructive" | "warning" | "info";
 type Notice = { variant: NoticeVariant; text: string };
-type ToastNotice = Notice & { id: number };
 
 const TOAST_DURATION_MS = 3800;
 const MAX_VISIBLE_TOASTS = 2;
 
-const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTab; label: string; icon: React.ReactNode }> = [
-  { id: "connect", label: "快速接入", icon: <Rocket className="size-3.5" aria-hidden="true" /> },
-  { id: "approvals", label: "任务审批", icon: <Inbox className="size-3.5" aria-hidden="true" /> },
-  { id: "config", label: "模式配置", icon: <SlidersHorizontal className="size-3.5" aria-hidden="true" /> },
-  { id: "audit", label: "安全审计", icon: <ShieldCheck className="size-3.5" aria-hidden="true" /> }
-];
+const PERMISSION_KIND_LABELS: Record<string, string> = {
+  execute: "执行命令",
+  fetch: "访问网络",
+  delete: "删除文件",
+  edit: "修改文件",
+  move: "移动文件",
+  read: "读取文件",
+  search: "搜索"
+};
+
+function permissionKindLabel(kind?: string): string {
+  return kind && Object.hasOwn(PERMISSION_KIND_LABELS, kind) ? PERMISSION_KIND_LABELS[kind] : "其他操作";
+}
+
+function providerDisplayName(providerId: string): string {
+  return PROVIDER_LABEL[providerId] ?? providerId;
+}
+
+function TabLoadingSkeleton() {
+  return (
+    <div className="studio-width studio-page space-y-5" aria-busy="true" aria-label="正在加载视图">
+      <div className="studio-panel space-y-4 p-6">
+        <div className="flex items-center justify-between gap-4">
+          <Skeleton className="h-5 w-44" />
+          <Skeleton className="h-8 w-24" />
+        </div>
+        <Skeleton className="h-4 w-3/4" />
+        <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-3">
+          <Skeleton className="h-20 rounded-xl" />
+          <Skeleton className="h-20 rounded-xl" />
+          <Skeleton className="h-20 rounded-xl" />
+        </div>
+      </div>
+      <div className="studio-panel space-y-3 p-6">
+        <Skeleton className="h-5 w-36" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+      </div>
+    </div>
+  );
+}
 
 function formFromProject(project: StudioProject, trustedRelayBaseUrl?: string): ConfigFormValues {
   const preset = project.clientPreset;
@@ -147,6 +183,7 @@ export function StudioDashboard({
   const [emptyError, setEmptyError] = React.useState<string | null>(null);
   const [addWizardOpen, setAddWizardOpen] = React.useState(false);
   const [multiExportOpen, setMultiExportOpen] = React.useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = React.useState(false);
   const emptyManualInputRef = React.useRef<HTMLInputElement>(null);
   const manualPathTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [projectToRemove, setProjectToRemove] = React.useState<StudioProject | null>(null);
@@ -225,11 +262,14 @@ export function StudioDashboard({
         pendingApprovals.map((task) => ({
           key: task.permission!.id,
           projectId: selectedProjectId ?? "",
-          body: providerLabel(task.providerId) + " 等待批准" + kindMeta(task.permission!.kind).label
+          body: providerDisplayName(task.providerId) + " 等待批准" + permissionKindLabel(task.permission!.kind)
         })),
       [pendingApprovals, selectedProjectId]
     ),
-    (id) => { setSelectedProjectId(id); setActiveTab("approvals"); }
+    (id) => {
+      setSelectedProjectId(id);
+      setActiveTab("approvals");
+    }
   );
 
   const dismissToast = React.useCallback((id: number) => {
@@ -240,6 +280,25 @@ export function StudioDashboard({
     }
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
+
+  const pauseToast = React.useCallback((id: number) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const resumeToast = React.useCallback(
+    (id: number) => {
+      if (toastTimersRef.current.has(id)) return;
+      toastTimersRef.current.set(
+        id,
+        window.setTimeout(() => dismissToast(id), 2000)
+      );
+    },
+    [dismissToast]
+  );
 
   const pushNotice = React.useCallback(
     (variant: NoticeVariant, text: string) => {
@@ -264,6 +323,19 @@ export function StudioDashboard({
       timers.clear();
     };
   }, []);
+
+  // Global ⌘K / Ctrl+K shortcut for Command Palette
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !event.altKey) {
+        if (addWizardOpen || multiExportOpen || projectToRemove !== null) return;
+        event.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [addWizardOpen, multiExportOpen, projectToRemove]);
 
   const refreshProjects = React.useCallback(
     async (options?: { selectId?: string }): Promise<StudioProject[]> => {
@@ -476,8 +548,6 @@ export function StudioDashboard({
     return () => window.clearInterval(timer);
   }, [liveAuditPolling, activeTab, isProjectReady, auditDisabled, refreshAuditOnly]);
 
-  // Keep sidebar, header, tabs and CLI discovery synchronized — including when the project list
-  // starts empty — without stealing focus or overwriting any in-progress setup/config form.
   const statusRef = React.useRef(status);
   statusRef.current = status;
   const revealRef = React.useRef(revealSecrets);
@@ -512,8 +582,6 @@ export function StudioDashboard({
 
         const currentSelectedId = selectedProjectIdRef.current;
         if (!currentSelectedId) {
-          // Only auto-select newly discovered CLI projects when the user is NOT actively typing
-          // or filling an onboarding form, so background refresh never steals focus or drops input.
           const userEditingSetup =
             Boolean(emptyDraftRootRef.current) ||
             emptyManualOpenRef.current ||
@@ -547,8 +615,6 @@ export function StudioDashboard({
             setExportedInfo(null);
             clearPlaintextCredentials();
           }
-          // Read-only CLI settings may change outside Studio. Never rehydrate an
-          // editable Studio draft just because its runtime changed.
           void loadProjectContext(fresh, !credChanged && revealRef.current, fresh.managedBy === "cli");
         }
       } catch (error) {
@@ -611,6 +677,11 @@ export function StudioDashboard({
         publicBaseUrl: ""
       };
     });
+  }
+
+  function handleDiscardConfig() {
+    if (!formBaseline) return;
+    setFormValues(formBaseline);
   }
 
   function handlePresetChange(nextPreset: StudioAccessMode) {
@@ -801,8 +872,6 @@ export function StudioDashboard({
     }
     const isAsIsMode =
       targetProject.managedBy === "cli" || isHistoricalAdvancedProject(targetProject);
-    // The selected ID can stay the same across multiple launches with different
-    // CLI flags. The read-only card and restart must use the same record.
     const submittedForm = isAsIsMode ? formFromProject(targetProject) : formValues;
     const visitGen = visitGenRef.current;
     const parsedPort = Number(submittedForm.port);
@@ -925,10 +994,12 @@ export function StudioDashboard({
       setRevealSecrets(false);
       setFormValues(appliedForm);
       setFormBaseline(appliedForm);
-      pushNotice(
-        "success",
-        `「${appliedForm.name || targetProject.name}」已启动，端口 ${result.status.configSummary?.port ?? appliedForm.port}。`
-      );
+      if (restartIfRunning) {
+        pushNotice(
+          "success",
+          `已应用配置并重启「${appliedForm.name || targetProject.name}」（:${result.status.configSummary?.port ?? appliedForm.port}）。`
+        );
+      }
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
       await loadProjectContext(targetProject, false, false);
@@ -968,8 +1039,6 @@ export function StudioDashboard({
           "warning",
           `已向「${targetProject.name}」发送停止信号，但服务或隧道进程仍未退出，请刷新状态或在终端检查。`
         );
-      } else {
-        pushNotice("info", `「${targetProject.name}」的服务已停止。`);
       }
       await refreshProjects();
       if (visitGen !== visitGenRef.current) return;
@@ -1126,12 +1195,12 @@ export function StudioDashboard({
 
   async function confirmRemoveProject() {
     if (!projectToRemove || removingProject) return;
-    const target = projectToRemove;
+    const targetProject = projectToRemove;
     setRemovingProject(true);
     try {
-      await removeProjectApi(target.id, true);
+      await removeProjectApi(targetProject.id, true);
       setProjectToRemove(null);
-      pushNotice("info", `已从工作台移除项目「${target.name}」。`);
+      pushNotice("info", `已从工作台移除项目「${targetProject.name}」。`);
       await refreshProjects();
     } catch (error) {
       pushNotice("destructive", error instanceof Error ? error.message : "移除项目失败");
@@ -1181,15 +1250,18 @@ export function StudioDashboard({
 
   const isRunning = activeRunning;
   const isLegacyBridge = Boolean(isProjectReady && status?.legacyBridge);
-  const hasStackControl = activeTab === "connect" && !isLegacyBridge;
   const isCliVisual = Boolean(selectedProject && isCliManagedProject(selectedProject));
   const cannotRestartSelectedInStudio = Boolean(
     selectedProject &&
       selectedProject.managedBy === "cli" &&
       selectedProject.cliMeta?.canRestartInStudio === false
   );
-  const needsRelay = !isRunning && !isCliVisual && formValues?.clientPreset === "public" &&
+  const needsRelay =
+    !isRunning &&
+    !isCliVisual &&
+    formValues?.clientPreset === "public" &&
     (!normalizeUrlOrigin(formValues.relayBaseUrl) || !formValues.relayUrlApproved);
+
   function openModeConfig() {
     focusTab("config");
     if (needsRelay) {
@@ -1200,11 +1272,14 @@ export function StudioDashboard({
       });
     }
   }
+
   const isSelectedOAuthRelay = Boolean(
     selectedProject &&
       isOAuthRelaySession({
         preset: isRunning
-          ? (selectedProject.cliRuntimeOverride ? (status?.clientPreset ?? "local-cli") : (status?.clientPreset ?? selectedProject.clientPreset))
+          ? selectedProject.cliRuntimeOverride
+            ? (status?.clientPreset ?? "local-cli")
+            : (status?.clientPreset ?? selectedProject.clientPreset)
           : selectedProject.clientPreset,
         snippetsAuthMode: isRunning ? snippets?.authMode : undefined,
         statusAuthMode: isRunning ? status?.configSummary?.authMode : undefined,
@@ -1216,17 +1291,37 @@ export function StudioDashboard({
       })
   );
 
+  const quickCopyUrl = React.useMemo<string | null>(() => {
+    if (!isRunning || isLegacyBridge || !selectedProject) return null;
+    const port = status?.configSummary?.port ?? selectedProject.port;
+    const loopback = `http://127.0.0.1:${port}/mcp`;
+    if (isSelectedOAuthRelay) {
+      if (status?.publicMcpUrl && /^https:\/\//i.test(status.publicMcpUrl.trim())) {
+        return status.publicMcpUrl.trim();
+      }
+      if (snippets?.remoteHttpEndpoint && /^https:\/\//i.test(snippets.remoteHttpEndpoint.trim())) {
+        return snippets.remoteHttpEndpoint.trim();
+      }
+      return null;
+    }
+    return snippets?.localClients?.url ?? snippets?.remoteHttpEndpoint ?? loopback;
+  }, [isRunning, isLegacyBridge, selectedProject, status, snippets, isSelectedOAuthRelay]);
+
   return (
-    <div className={cn(
-      "studio-app-shell relative min-h-dvh bg-background text-foreground lg:h-dvh lg:min-h-0 lg:overflow-hidden",
-      projects.length
-        ? "lg:grid lg:grid-cols-[268px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
-        : "flex flex-col"
-    )}>
+    <div
+      className={cn(
+        "studio-app-shell relative min-h-dvh bg-background text-foreground lg:h-dvh lg:min-h-0 lg:overflow-hidden",
+        projects.length
+          ? "lg:grid lg:grid-cols-[268px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
+          : "flex flex-col"
+      )}
+    >
       <ProjectSidebar
-        notifications={<NoticeToasts toasts={toasts} onDismiss={dismissToast} />}
         projects={projects}
-        pendingCounts={approvalNotifications.pendingCounts ?? (selectedProjectId ? { [selectedProjectId]: pendingApprovals.length } : {})}
+        pendingCounts={
+          approvalNotifications.pendingCounts ??
+          (selectedProjectId ? { [selectedProjectId]: pendingApprovals.length } : {})
+        }
         selectedId={selectedProjectId}
         studioPort={session.studioPort}
         version={session.version}
@@ -1237,6 +1332,7 @@ export function StudioDashboard({
         }}
         onOpenAddWizard={() => setAddWizardOpen(true)}
         onOpenMultiExport={() => setMultiExportOpen(true)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onRemoveProject={(project) => void handleRemoveProject(project)}
         onToggleTheme={toggleTheme}
         onSignOut={() => void handleSignOut()}
@@ -1244,441 +1340,128 @@ export function StudioDashboard({
 
       <main className="relative flex min-w-0 flex-1 flex-col lg:min-h-0 lg:overflow-hidden">
         {loadingProjects ? (
-          <div className="flex flex-1 items-center justify-center gap-2 p-10 text-sm text-muted-foreground">
-            <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
-            正在加载项目工作台...
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-sm text-muted-foreground">
+            <RefreshCw className="size-4 animate-spin text-brand motion-reduce:animate-none" aria-hidden="true" />
+            <span>正在加载项目工作台…</span>
           </div>
         ) : !selectedProject ? (
-          projectsLoadError ? (
-            <div className="flex flex-1 items-center justify-center p-8">
-              <div className="w-full max-w-md space-y-3 text-center">
-                <Alert variant="destructive" role="alert">
-                  {projectsLoadError}
-                </Alert>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setLoadingProjects(true);
-                    void refreshProjects();
-                  }}
-                >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  重新加载项目列表
-                </Button>
-              </div>
-            </div>
-          ) : !emptyDraftRoot ? (
-            <div className="scroll-area flex flex-1 flex-col overflow-x-hidden overflow-y-auto px-5 py-8 sm:px-8 sm:pb-20">
-              <div className="mx-auto my-auto w-full max-w-3xl text-center">
-                <WorkspaceIllustration />
-                <h1 className="mt-7 text-[clamp(1.65rem,3vw,2.35rem)] font-semibold leading-snug tracking-tight text-balance">
-                  <span className="sr-only">RepoSpace — </span><span className="inline-block">让网页 AI 接管</span><span className="inline-block">你的本地编程工作流</span>
-                </h1>
-                <p className="mx-auto mt-4 mb-8 max-w-[36rem] text-sm leading-7 text-balance text-muted-foreground sm:text-base">
-                  让 Gemini、ChatGPT 直接读取本地项目，调用 Codex、Claude Code、Antigravity 编写代码、执行测试和完成任务。
-                </p>
-
-                {nativePickerSupported ? (
-                  <div className="space-y-3 pt-1">
-                    <div className="flex flex-wrap justify-center gap-3 max-[360px]:flex-col">
-                      <Button
-                        size="lg"
-                        disabled={emptyPicking || emptyCreatingSample}
-                        onClick={() => void handleEmptyPickFolder()}
-                      >
-                        <FolderOpen className="size-4" aria-hidden="true" />
-                        {emptyPicking ? "正在选择..." : "选择文件夹"}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        disabled={emptyPicking || emptyCreatingSample}
-                        size="lg"
-                        onClick={() => void handleEmptyTrySample()}
-                      >
-                        <FlaskConical className="size-4" aria-hidden="true" />
-                        {emptyCreatingSample ? "正在创建副本..." : "试用隔离示例"}
-                      </Button>
-                    </div>
-
-                    {!emptyManualOpen ? (
-                      <div>
-                        <button
-                          ref={manualPathTriggerRef}
-                          type="button"
-                          onClick={() => {
-                            setEmptyManualOpen(true);
-                            setEmptyError(null);
-                            window.requestAnimationFrame(() => emptyManualInputRef.current?.focus());
-                          }}
-                          className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground underline decoration-border underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          或手动输入本地路径
-                        </button>
-                      </div>
-                    ) : (
-                      <form
-                        onSubmit={handleEmptyManualSubmit}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                            event.preventDefault();
-                            cancelManualPath();
-                          }
-                        }}
-                        className="mx-auto max-w-lg space-y-2 pt-1 text-left"
-                        noValidate
-                      >
-                        <div className="flex items-center gap-2">
-                          <Input
-                            ref={emptyManualInputRef}
-                            id="empty-manual-project-root"
-                            type="text"
-                            value={emptyManualPath}
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            aria-label="项目根目录绝对路径"
-                            placeholder={
-                              session.platform === "win32"
-                                ? "输入项目绝对路径，如 C:\\Users\\you\\projects\\my-app"
-                                : "输入项目绝对路径，如 /Users/you/projects/my-app"
-                            }
-                            onChange={(e) => {
-                              setEmptyManualPath(e.target.value);
-                              if (emptyError) setEmptyError(null);
-                            }}
-                            className="flex-1 font-mono text-xs"
-                          />
-                          <Button type="submit" className="shrink-0">
-                            继续
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label="取消手动输入"
-                            onClick={cancelManualPath}
-                          >
-                            <X className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-                ) : (
-                  <form onSubmit={handleEmptyManualSubmit} className="mx-auto max-w-lg space-y-4 pt-1 text-left" noValidate>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        ref={emptyManualInputRef}
-                        id="empty-manual-project-root"
-                        type="text"
-                        value={emptyManualPath}
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        aria-label="项目根目录绝对路径"
-                        placeholder={
-                          session.platform === "win32"
-                            ? "粘贴项目绝对路径，如 C:\\Users\\you\\projects\\my-app"
-                            : "粘贴项目绝对路径，如 /Users/you/projects/my-app"
-                        }
-                        onChange={(e) => {
-                          setEmptyManualPath(e.target.value);
-                          if (emptyError) setEmptyError(null);
-                        }}
-                        className="flex-1 font-mono text-xs"
-                      />
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-3 max-[360px]:flex-col">
-                      <Button type="submit" size="lg" disabled={emptyCreatingSample}>
-                        <FolderOpen className="size-4" aria-hidden="true" />
-                        选择文件夹
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={emptyCreatingSample}
-                        size="lg"
-                        onClick={() => void handleEmptyTrySample()}
-                      >
-                        <FlaskConical className="size-4" aria-hidden="true" />
-                        {emptyCreatingSample ? "正在创建副本..." : "试用隔离示例"}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="mt-8">
-                  <details className="studio-disclosure mx-auto max-w-lg text-center">
-                    <summary className="mx-auto inline-flex select-none items-center gap-2 rounded px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <ShieldCheck className="size-4" aria-hidden="true" />
-                      按项目授权，默认只读，关键操作可审批
-                      <ChevronDown className="disclosure-chevron size-3.5" aria-hidden="true" />
-                    </summary>
-                    <ul className="mt-2 space-y-2 rounded-xl border border-border bg-card p-4 text-left text-xs leading-relaxed text-muted-foreground">
-                      <li>
-                        <strong className="font-medium text-foreground">极致只读（默认）：</strong>
-                        仅检索所选目录并拦截 <code className="font-mono">.env</code> / <code className="font-mono">.ssh</code>，不可写入或执行命令。
-                      </li>
-                      <li>
-                        <strong className="font-medium text-foreground">只读 + Docker 沙箱：</strong>
-                        仅在过滤敏感文件的无网副本中运行测试，无法写回原目录。
-                      </li>
-                      <li>
-                        <strong className="font-medium text-foreground">沙箱 + 本地 Agent Handoff：</strong>
-                        需另行安装并配置 Codex / Claude Code / Antigravity；关键操作可本机审批（受项目策略与 Agent 自身规则约束）。
-                      </li>
-                      <li>
-                        <strong className="font-medium text-foreground">工作区直改：</strong>
-                        允许已授权客户端直接修改项目文件，无需逐次确认（支持撤销）。
-                      </li>
-                      <li>本地 Agent 需另行安装、配置并启用。RepoSpace 不提供宿主机 Shell 或桌面遥控。</li>
-                    </ul>
-                  </details>
-                </div>
-                {emptyError && (
-                  <Alert variant="destructive" role="alert" className="text-left">
-                    {emptyError}
-                  </Alert>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="scroll-area flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:pt-4 sm:pb-8">
-              <div className="mx-auto w-full max-w-[54rem] space-y-6">
-                <header className="space-y-2">
-                  <h1 className="text-2xl font-semibold tracking-tight">配置并启动项目</h1>
-                  <p className="text-sm text-muted-foreground">选择 AI 如何访问这个目录。默认仅允许读取，你可以随时调整权限。</p>
-                </header>
-
-                <ProjectSetupComposer
-                  mode="empty"
-                  resetKey={emptyDraftRoot}
-                  initialProjectRoot={emptyDraftRoot}
-                  suggestedPort={suggestedNextPort}
-                  nativePickerSupported={nativePickerSupported}
-                  platform={session.platform}
-                  trustedRelayBaseUrl={session.trustedRelayBaseUrl}
-                  onCancel={resetEmptyDraft}
-                  onCleared={resetEmptyDraft}
-                  onCreated={(created, autoStarted) => {
-                    resetEmptyDraft();
-                    handleProjectCreated(created, autoStarted);
-                  }}
-                />
-              </div>
-            </div>
-          )
+          <EmptyWorkspaceView
+            projectsLoadError={projectsLoadError}
+            onRetryLoadProjects={() => {
+              setLoadingProjects(true);
+              void refreshProjects();
+            }}
+            draftRoot={emptyDraftRoot}
+            manualOpen={emptyManualOpen}
+            manualPath={emptyManualPath}
+            picking={emptyPicking}
+            creatingSample={emptyCreatingSample}
+            error={emptyError}
+            nativePickerSupported={nativePickerSupported}
+            platform={session.platform}
+            suggestedNextPort={suggestedNextPort}
+            trustedRelayBaseUrl={session.trustedRelayBaseUrl}
+            manualInputRef={emptyManualInputRef}
+            manualTriggerRef={manualPathTriggerRef}
+            onManualOpen={() => {
+              setEmptyManualOpen(true);
+              setEmptyError(null);
+              window.requestAnimationFrame(() => emptyManualInputRef.current?.focus());
+            }}
+            onManualPathChange={(next) => {
+              setEmptyManualPath(next);
+              if (emptyError) setEmptyError(null);
+            }}
+            onManualSubmit={handleEmptyManualSubmit}
+            onCancelManualPath={cancelManualPath}
+            onPickFolder={() => void handleEmptyPickFolder()}
+            onTrySample={() => void handleEmptyTrySample()}
+            onResetDraft={resetEmptyDraft}
+            onCreated={(created, autoStarted) => {
+              resetEmptyDraft();
+              handleProjectCreated(created, autoStarted);
+            }}
+          />
         ) : !isProjectReady || !formValues ? (
           <>
-            <header className={cn("shrink-0 border-b", isCliVisual ? "cli-header-bar" : "border-border bg-background")}>
-              <div className="flex h-12 items-center gap-3 px-5">
-                <h1 className="min-w-0 max-w-[50%] truncate text-sm font-semibold tracking-tight">
+            <header className={cn("shrink-0 border-b", isCliVisual ? "cli-header-bar" : "border-border bg-card/70")}>
+              <div className="flex h-14 items-center gap-3 px-4 sm:h-15 sm:px-7">
+                <h1 className="min-w-0 max-w-[50%] truncate text-base font-semibold tracking-tight sm:text-lg">
                   {selectedProject.name}
                 </h1>
                 {isCliVisual && <span className="cli-badge shrink-0">CLI</span>}
                 <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status">
-                  <RefreshCw className="size-3 animate-spin" aria-hidden="true" />
-                  正在读取项目状态...
-                </span>
-                <span
-                  className="hidden min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground sm:block"
-                  title={selectedProject.projectRoot}
-                >
-                  {selectedProject.projectRoot}
+                  <RefreshCw className="size-3 animate-spin text-brand motion-reduce:animate-none" aria-hidden="true" />
+                  正在读取项目状态…
                 </span>
               </div>
+              <div className="flex h-11 items-center gap-4 px-5">
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-4 w-16" />
+              </div>
             </header>
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 py-16 text-xs text-muted-foreground">
+            <div className="scroll-area flex-1 overflow-y-auto">
               {banner ? (
-                <div className="w-full max-w-lg space-y-3 text-center">
-                  <Alert variant={banner.variant} role={banner.variant === "destructive" ? "alert" : "status"}>
-                    {banner.text}
-                  </Alert>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setBanner(null);
-                      void loadProjectContext(selectedProject, false, true);
-                    }}
-                  >
-                    <RefreshCw className="size-3.5" aria-hidden="true" />
-                    重新加载项目状态
-                  </Button>
+                <div className="flex flex-1 flex-col items-center justify-center px-5 py-16">
+                  <div className="w-full max-w-lg space-y-3 text-center">
+                    <Alert variant={banner.variant} role={banner.variant === "destructive" ? "alert" : "status"}>
+                      {banner.text}
+                    </Alert>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setBanner(null);
+                        void loadProjectContext(selectedProject, false, true);
+                      }}
+                    >
+                      <RefreshCw className="size-3.5" aria-hidden="true" />
+                      重新加载项目状态
+                    </Button>
+                  </div>
                 </div>
               ) : (
-                <>
-                  <RefreshCw className="size-5 animate-spin" aria-hidden="true" />
-                  <span>正在检测项目环境、运行状态与审计记录...</span>
-                </>
+                <TabLoadingSkeleton />
               )}
             </div>
           </>
         ) : (
           <>
-            {/* Selected Project Top Bar */}
-            <header className={cn("shrink-0 border-b", isCliVisual ? "cli-header-bar" : "border-border bg-background")}>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 pt-5 pb-3 sm:flex-nowrap sm:px-7">
-                <div className={cn("flex min-w-0 flex-1 items-center gap-2.5", !hasStackControl && "max-sm:basis-full")}>
-                  <h1 title={selectedProject.name} className="min-w-0 truncate text-xl font-semibold tracking-tight sm:max-w-[55%]">
-                    {selectedProject.name}
-                  </h1>
-                  {isCliVisual && <span className="cli-badge shrink-0">CLI</span>}
-                  <span title={isRunning && status?.runtimePid ? `PID ${status.runtimePid}` : undefined}
-                    className="inline-flex shrink-0 items-center gap-1.5 text-xs">
-                    <StatusDot
-                      tone={isRunning ? "success" : "neutral"}
-                      className={isRunning ? "ring-[3px] ring-status-success/20" : undefined}
-                    />
-                    <span className={isRunning ? "text-foreground" : "text-muted-foreground"}>
-                      {isLegacyBridge ? (isRunning ? "旧版服务运行中" : "旧版 Relay 运行中") : isRunning ? "运行中" : "已停止"}
-                    </span>
-                    <span className={cn("font-mono tabular-nums text-muted-foreground", hasStackControl && isRunning && "max-[430px]:sr-only")}>
-                      :{isRunning ? (status?.configSummary?.port ?? selectedProject.port) : (selectedProject.savedPort ?? selectedProject.port)}
-                    </span>
-                  </span>
-                  <span className="hidden shrink-0 border-l pl-3 text-xs text-muted-foreground xl:inline">
-                    {projectModeSummaryLabel(selectedProject, status)}
-                    <span className="mx-1.5 text-border" aria-hidden="true">
-                      /
-                    </span>
-                    {safetyShortLabel(activeMode)}
-                  </span>
-                </div>
-
-                {/* Primary Lifecycle Actions */}
-                <div className={cn("ml-auto flex shrink-0 items-center gap-2", !hasStackControl && "max-sm:w-full max-sm:[&>button+button]:flex-1")}>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="刷新项目状态"
-                    title="刷新状态"
-                    disabled={inspecting}
-                    onClick={() => {
-                      void refreshProjects();
-                      void loadProjectContext(selectedProject, revealSecrets, false);
-                    }}
-                  >
-                    <RefreshCw className={cn("size-3.5", inspecting && "animate-spin")} aria-hidden="true" />
-                  </Button>
-
-                  {isRunning || isLegacyBridge ? (
-                    <>
-                      {!isLegacyBridge && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title={isSelectedOAuthRelay ? "轮换 Worker Relay 配对密钥并重启" : "轮换 Bearer Token 并重启"}
-                          disabled={busyAction !== null}
-                          onClick={() => void handleRotate()}
-                        >
-                          <KeyRound className="size-3.5" aria-hidden="true" />
-                          <span className={hasStackControl ? "max-[379px]:sr-only" : "max-[340px]:sr-only"}>
-                            {busyAction === "rotate" ? "轮换中..." : "轮换密钥"}
-                          </span>
-                        </Button>
-                      )}
-                      {!hasStackControl && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title="停止 MCP 服务"
-                          disabled={busyAction !== null}
-                          onClick={() => void handleStop()}
-                        >
-                          <Square className="size-3.5" aria-hidden="true" />
-                          {busyAction === "stop" ? "停止中..." : "停止服务"}
-                        </Button>
-                      )}
-                    </>
-                  ) : hasStackControl ? null : cannotRestartSelectedInStudio ? (
-                    <Button variant="outline" size="sm" onClick={() => focusTab("connect")}>
-                      <Terminal className="size-3.5" aria-hidden="true" />
-                      CLI 启动指引
-                    </Button>
-                  ) : needsRelay ? (
-                    <Button size="sm" variant="outline" onClick={openModeConfig}>
-                      <SlidersHorizontal className="size-4" aria-hidden="true" />
-                      配置中继地址
-                    </Button>
-                  ) : (
-                    <Button size="sm" disabled={busyAction !== null} onClick={() => void executeStart(false)}>
-                      <Play className="size-3.5" aria-hidden="true" />
-                      {busyAction === "start" ? "启动中..." : "启动服务"}
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {/* Accessible 4-Tab Strip */}
-              <div
-                role="tablist"
-                aria-label="项目工作区视图"
-                onKeyDown={handleTabKeyDown}
-                className="studio-tablist flex h-11 items-stretch gap-1 px-2 sm:gap-3 sm:px-5"
-              >
-                {WORKSPACE_TABS.map((tab) => {
-                  const selected = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[tab.id] = el;
-                      }}
-                      id={`tab-${tab.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      aria-controls={`panel-${tab.id}`}
-                      tabIndex={selected ? 0 : -1}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={cn(
-                        "studio-tab inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium max-sm:flex-1 max-[360px]:text-xs sm:gap-2 transition-colors",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        selected ? "text-foreground" : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <span className="hidden sm:inline">{tab.icon}</span>
-                      <span>{tab.label}</span>
-                      {tab.id === "approvals" && pendingApprovals.length > 0 && (
-                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-danger px-1 font-mono text-xs font-semibold tabular-nums text-white">
-                          {pendingApprovals.length}
-                          <span className="sr-only">项等待审批</span>
-                        </span>
-                      )}
-                      {tab.id === "approvals" && pendingApprovals.length === 0 && activeHandoffTasks.length > 0 && (
-                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 font-mono text-xs font-semibold tabular-nums text-foreground">
-                          {activeHandoffTasks.length}
-                          <span className="sr-only">个任务进行中</span>
-                        </span>
-                      )}
-                      {tab.id === "config" && isFormDirty && (
-                        <>
-                          <StatusDot tone="warning" />
-                          <span className="sr-only">（有未保存的配置更改）</span>
-                        </>
-                      )}
-                      {tab.id === "audit" && (
-                        auditDisabled ? (
-                          <span className="hidden text-xs font-normal text-muted-foreground sm:inline">未开启</span>
-                        ) : (
-                          <>
-                            <span className="font-mono text-xs tabular-nums text-muted-foreground">{auditTotal}</span>
-                            {hasUnseenDenied && (
-                              <>
-                                <StatusDot tone="danger" />
-                                <span className="sr-only">（有新的策略拦截记录）</span>
-                              </>
-                            )}
-                          </>
-                        )
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </header>
+            <WorkspaceHeader
+              project={selectedProject}
+              status={status}
+              activeMode={activeMode}
+              activeTab={activeTab}
+              isCliVisual={isCliVisual}
+              isRunning={isRunning}
+              isLegacyBridge={isLegacyBridge}
+              isSelectedOAuthRelay={isSelectedOAuthRelay}
+              cannotRestartInStudio={cannotRestartSelectedInStudio}
+              needsRelay={needsRelay}
+              quickCopyUrl={quickCopyUrl}
+              inspecting={inspecting}
+              busyAction={busyAction}
+              pendingApprovalsCount={pendingApprovals.length}
+              activeHandoffTasksCount={activeHandoffTasks.length}
+              isFormDirty={isFormDirty}
+              auditDisabled={auditDisabled}
+              auditTotal={auditTotal}
+              hasUnseenDenied={hasUnseenDenied}
+              tabRefs={tabRefs}
+              onTabSelect={setActiveTab}
+              onTabKeyDown={handleTabKeyDown}
+              onRefresh={() => {
+                void refreshProjects();
+                void loadProjectContext(selectedProject, revealSecrets, false);
+              }}
+              onRotate={() => void handleRotate()}
+              onStop={() => void handleStop()}
+              onStart={() => void executeStart(false)}
+              onOpenCliGuide={() => focusTab("connect")}
+              onOpenRelayConfig={openModeConfig}
+            />
 
             {isLegacyBridge && (
               <Alert variant="warning" role="status" className="shrink-0 rounded-none border-x-0 border-t-0 px-5 py-2">
@@ -1691,8 +1474,8 @@ export function StudioDashboard({
               <Alert variant="warning" role="status" className="flex shrink-0 items-center gap-3 rounded-none border-x-0 border-t-0 px-5 py-2">
                 <BellRing className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  {providerLabel(pendingApprovals[0].providerId)} 正在等待你的审批：
-                  {kindMeta(pendingApprovals[0].permission!.kind).label} · {pendingApprovals[0].permission!.title}
+                  {providerDisplayName(pendingApprovals[0].providerId)} 正在等待你的审批：
+                  {permissionKindLabel(pendingApprovals[0].permission!.kind)} · {pendingApprovals[0].permission!.title}
                   {pendingApprovals.length > 1 && "（共 " + pendingApprovals.length + " 项）"}
                 </span>
                 <Button size="xs" onClick={() => focusTab("approvals")}>去审批</Button>
@@ -1703,7 +1486,7 @@ export function StudioDashboard({
               <Alert variant="info" role="status" className="flex shrink-0 items-center gap-3 rounded-none border-x-0 border-t-0 px-5 py-2">
                 <Bot className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  {providerLabel(activeHandoffTasks[0].providerId)} 正在执行委派任务：{activeHandoffTasks[0].title}
+                  {providerDisplayName(activeHandoffTasks[0].providerId)} 正在执行委派任务：{activeHandoffTasks[0].title}
                   {activeHandoffTasks.length > 1 && `（共 ${activeHandoffTasks.length} 个进行中）`}
                 </span>
                 <Button size="xs" variant="outline" onClick={() => focusTab("approvals")}>查看进度</Button>
@@ -1721,7 +1504,7 @@ export function StudioDashboard({
                   type="button"
                   aria-label="关闭提示"
                   onClick={() => setBanner(null)}
-                  className="-my-0.5 shrink-0 cursor-pointer rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="touch-target -my-0.5 shrink-0 cursor-pointer rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
@@ -1747,113 +1530,123 @@ export function StudioDashboard({
                   }
                 >
                   {selected && (
-                  <PanelErrorBoundary resetKey={selectedProject.id + ":" + tab.id}>
-                  {tab.id === "connect" && !isLegacyBridge && (
-                    <div className="studio-width studio-page">
-                      <ConnectTab
-                        project={selectedProject}
-                        status={status}
-                        snippets={snippets}
-                        revealSecrets={revealSecrets}
-                        busyAction={busyAction}
-                        exportedInfo={currentExport(exportedInfo, selectedProject.id, target, status)}
-                        saTransport={transport}
-                        setSaTransport={(next) => {
-                          if (next === transport) return;
-                          exportRequest.current += 1;
-                          setExportedInfo(null);
-                          setTransport(next);
-                        }}
-                        relayBaseUrl={formValues.relayBaseUrl}
-                        relayProxyUrl={formValues.relayProxyUrl}
-                        relayConnectorId={formValues.relayConnectorId}
-                        relayUrlApproved={formValues.relayUrlApproved}
-                        platform={session.platform}
-                        auditDisabled={auditDisabled}
-                        auditEntries={auditEntries}
-                        auditStats={auditStats}
-                        handoffConfigured={handoffConfigured}
-                        handoff={handoff}
-                        serviceAction={serviceProject.current === selectedProject.id &&
-                          (busyAction === "start" || busyAction === "stop" || busyAction === "rotate") ? busyAction : null}
-                        onStart={() => void executeStart(false)}
-                        onStop={() => void handleStop()}
-                        onToggleSecrets={() => void handleToggleSecrets()}
-                        onExportConfig={() => void handleExportConfig()}
-                        onGoConfig={openModeConfig}
-                        onGoApprovals={() => focusTab("approvals")}
-                        onGoAudit={() => focusTab("audit")}
-                        onRefreshAudit={() => void refreshAuditOnly(false)}
-                      />
-                    </div>
-                  )}
-
-                  {selected && tab.id === "approvals" && (
-                    <ApprovalCenter
-                      handoff={handoff}
-                      clientPreset={selectedProject.clientPreset}
-                      configured={handoffConfigured}
-                      running={isRunning}
-                      notifications={approvalNotifications}
-                      onGoConfig={openModeConfig}
-                    />
-                  )}
-
-                  {selected && tab.id === "config" && (
-                    <ConfigTab
-                      project={selectedProject}
-                      values={formValues}
-                      inspection={inspection}
-                      status={status}
-                      inspecting={inspecting}
-                      busyAction={busyAction}
-                      dirty={isFormDirty}
-                      nativePickerSupported={nativePickerSupported}
-                      platform={session.platform}
-                      onChange={handleFormPatch}
-                      onPresetChange={handlePresetChange}
-                      onConvertMode={(mode) => void handleConvertMode(mode)}
-                      onInspect={() => void loadProjectContext(selectedProject, revealSecrets, false)}
-                      onSaveOnly={() => void handleSaveConfigOnly()}
-                      onApplyAndStart={(event) => {
-                        event.preventDefault();
-                        void executeStart(isRunning);
-                      }}
-                      onOpenApprovals={() => focusTab("approvals")}
-                      onRemoveProject={() => handleRemoveProject(selectedProject)}
-                    />
-                  )}
-
-                  {selected && tab.id === "audit" && (
-                    auditDisabled ? (
-                      <div className="scroll-area flex-1 overflow-y-auto">
+                    <PanelErrorBoundary resetKey={selectedProject.id + ":" + tab.id}>
+                      {tab.id === "connect" && !isLegacyBridge && (
                         <div className="studio-width studio-page">
-                          <EmptyState
-                            icon={ShieldCheck}
-                            title="此项目未开启安全审计"
-                            action={
-                              <Button variant="outline" onClick={() => focusTab("config")}>
-                                <SlidersHorizontal className="size-4" aria-hidden="true" />
-                                查看权限设置
-                              </Button>
+                          <ConnectTab
+                            project={selectedProject}
+                            status={status}
+                            snippets={snippets}
+                            revealSecrets={revealSecrets}
+                            busyAction={busyAction}
+                            exportedInfo={currentExport(exportedInfo, selectedProject.id, target, status)}
+                            saTransport={transport}
+                            setSaTransport={(next) => {
+                              if (next === transport) return;
+                              exportRequest.current += 1;
+                              setExportedInfo(null);
+                              setTransport(next);
+                            }}
+                            relayBaseUrl={formValues.relayBaseUrl}
+                            relayProxyUrl={formValues.relayProxyUrl}
+                            relayConnectorId={formValues.relayConnectorId}
+                            relayUrlApproved={formValues.relayUrlApproved}
+                            platform={session.platform}
+                            auditDisabled={auditDisabled}
+                            auditEntries={auditEntries}
+                            auditStats={auditStats}
+                            handoffConfigured={handoffConfigured}
+                            handoff={handoff}
+                            serviceAction={
+                              serviceProject.current === selectedProject.id &&
+                              (busyAction === "start" || busyAction === "stop" || busyAction === "rotate")
+                                ? busyAction
+                                : null
                             }
-                          >
-                            {auditHint(activeMode, status?.configSummary?.auditEnabled)}
-                          </EmptyState>
+                            onStart={() => void executeStart(false)}
+                            onStop={() => void handleStop()}
+                            onToggleSecrets={() => void handleToggleSecrets()}
+                            onExportConfig={() => void handleExportConfig()}
+                            onGoConfig={openModeConfig}
+                            onGoApprovals={() => focusTab("approvals")}
+                            onGoAudit={() => focusTab("audit")}
+                            onRefreshAudit={() => void refreshAuditOnly(false)}
+                          />
                         </div>
-                      </div>
-                    ) : (
-                      <AuditTab
-                        entries={auditEntries}
-                        stats={auditStats}
-                        loading={loadingAudit}
-                        livePolling={liveAuditPolling}
-                        onTogglePolling={() => setLiveAuditPolling((prev) => !prev)}
-                        onRefresh={() => void refreshAuditOnly(false)}
-                      />
-                    )
-                  )}
-                  </PanelErrorBoundary>
+                      )}
+
+                      {tab.id === "approvals" && (
+                        <React.Suspense fallback={<TabLoadingSkeleton />}>
+                          <LazyApprovalCenter
+                            handoff={handoff}
+                            clientPreset={selectedProject.clientPreset}
+                            configured={handoffConfigured}
+                            running={isRunning}
+                            notifications={approvalNotifications}
+                            onGoConfig={openModeConfig}
+                          />
+                        </React.Suspense>
+                      )}
+
+                      {tab.id === "config" && (
+                        <React.Suspense fallback={<TabLoadingSkeleton />}>
+                          <LazyConfigTab
+                            project={selectedProject}
+                            values={formValues}
+                            inspection={inspection}
+                            status={status}
+                            inspecting={inspecting}
+                            busyAction={busyAction}
+                            dirty={isFormDirty}
+                            nativePickerSupported={nativePickerSupported}
+                            platform={session.platform}
+                            onChange={handleFormPatch}
+                            onPresetChange={handlePresetChange}
+                            onConvertMode={(mode) => void handleConvertMode(mode)}
+                            onInspect={() => void loadProjectContext(selectedProject, revealSecrets, false)}
+                            onSaveOnly={() => void handleSaveConfigOnly()}
+                            onDiscard={handleDiscardConfig}
+                            onApplyAndStart={(event) => {
+                              event.preventDefault();
+                              void executeStart(isRunning);
+                            }}
+                            onOpenApprovals={() => focusTab("approvals")}
+                            onRemoveProject={() => handleRemoveProject(selectedProject)}
+                          />
+                        </React.Suspense>
+                      )}
+
+                      {tab.id === "audit" &&
+                        (auditDisabled ? (
+                          <div className="scroll-area flex-1 overflow-y-auto">
+                            <div className="studio-width studio-page">
+                              <EmptyState
+                                icon={ShieldCheck}
+                                title="此项目未开启安全审计"
+                                action={
+                                  <Button variant="outline" onClick={() => focusTab("config")}>
+                                    <SlidersHorizontal className="size-4" aria-hidden="true" />
+                                    查看权限设置
+                                  </Button>
+                                }
+                              >
+                                {auditHint(activeMode, status?.configSummary?.auditEnabled)}
+                              </EmptyState>
+                            </div>
+                          </div>
+                        ) : (
+                          <React.Suspense fallback={<TabLoadingSkeleton />}>
+                            <LazyAuditTab
+                              entries={auditEntries}
+                              stats={auditStats}
+                              loading={loadingAudit}
+                              livePolling={liveAuditPolling}
+                              onTogglePolling={() => setLiveAuditPolling((prev) => !prev)}
+                              onRefresh={() => void refreshAuditOnly(false)}
+                            />
+                          </React.Suspense>
+                        ))}
+                    </PanelErrorBoundary>
                   )}
                 </div>
               );
@@ -1862,22 +1655,65 @@ export function StudioDashboard({
         )}
       </main>
 
-      {/* Modals */}
-      <AddProjectWizardModal
-        open={addWizardOpen}
-        suggestedPort={suggestedNextPort}
-        nativePickerSupported={nativePickerSupported}
-        platform={session.platform}
-        trustedRelayBaseUrl={session.trustedRelayBaseUrl}
-        onClose={() => setAddWizardOpen(false)}
-        onCreated={handleProjectCreated}
+      {/* Fixed viewport floating toast stack (never shifts sidebar or page layout) */}
+      <ToastViewport
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
       />
 
-      <MultiExportModal
-        open={multiExportOpen}
+      {/* Native <dialog> Command Palette (⌘K / Ctrl+K) */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
         projects={projects}
-        onClose={() => setMultiExportOpen(false)}
+        selectedProject={selectedProject}
+        activeTab={activeTab}
+        isRunning={isRunning}
+        canStart={Boolean(isProjectReady && !isRunning && !isLegacyBridge && !cannotRestartSelectedInStudio && !needsRelay && busyAction === null)}
+        canStop={Boolean(isProjectReady && (isRunning || isLegacyBridge) && busyAction === null)}
+        canRotate={Boolean(isProjectReady && isRunning && !isLegacyBridge && busyAction === null)}
+        quickCopyUrl={quickCopyUrl}
+        resolvedTheme={resolvedTheme}
+        onSelectProject={(id) => {
+          setSelectedProjectId(id);
+          if (approvalNotifications.pendingCounts?.[id]) setActiveTab("approvals");
+        }}
+        onSelectTab={setActiveTab}
+        onStartProject={() => void executeStart(false)}
+        onStopProject={() => void handleStop()}
+        onRotateKey={() => void handleRotate()}
+        onOpenAddWizard={() => setAddWizardOpen(true)}
+        onOpenMultiExport={() => setMultiExportOpen(true)}
+        onToggleTheme={toggleTheme}
+        onSignOut={() => void handleSignOut()}
       />
+
+      {/* Lazy-loaded Modals */}
+      {addWizardOpen && (
+        <React.Suspense fallback={null}>
+          <LazyAddProjectWizardModal
+            open={addWizardOpen}
+            suggestedPort={suggestedNextPort}
+            nativePickerSupported={nativePickerSupported}
+            platform={session.platform}
+            trustedRelayBaseUrl={session.trustedRelayBaseUrl}
+            onClose={() => setAddWizardOpen(false)}
+            onCreated={handleProjectCreated}
+          />
+        </React.Suspense>
+      )}
+
+      {multiExportOpen && (
+        <React.Suspense fallback={null}>
+          <LazyMultiExportModal
+            open={multiExportOpen}
+            projects={projects}
+            onClose={() => setMultiExportOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       <ModalDialog
         open={projectToRemove !== null}
@@ -1901,18 +1737,18 @@ export function StudioDashboard({
             <Button
               variant="destructive"
               size="sm"
-              disabled={removingProject}
+              loading={removingProject}
               onClick={() => void confirmRemoveProject()}
             >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              {removingProject ? "正在移除..." : "确认移除"}
+              {!removingProject && <Trash2 className="size-3.5" aria-hidden="true" />}
+              {removingProject ? "正在移除…" : "确认移除"}
             </Button>
           </>
         }
       >
         {projectToRemove && (
           <div className="space-y-3 text-xs">
-            <div className="space-y-2 rounded-md border border-border bg-secondary/40 p-3">
+            <div className="space-y-2 rounded-lg border border-border bg-secondary/40 p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted-foreground">当前状态</span>
                 <Badge variant={projectToRemove.status.running ? "warning" : "outline"}>
@@ -1934,34 +1770,6 @@ export function StudioDashboard({
           </div>
         )}
       </ModalDialog>
-    </div>
-  );
-}
-
-function NoticeToasts({ toasts, onDismiss }: { toasts: ToastNotice[]; onDismiss: (id: number) => void }) {
-  return (
-    <div
-      aria-live="polite"
-      aria-relevant="additions"
-      className="scroll-area flex max-h-[25dvh] shrink-0 flex-col gap-2 overflow-y-auto p-3 empty:hidden"
-    >
-      {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          className="studio-toast mx-auto flex w-full max-w-lg shrink-0 items-start gap-2.5 rounded-xl border bg-surface-elevated px-3.5 py-3 text-sm shadow-xs"
-        >
-          <StatusDot tone={toast.variant === "success" ? "success" : "neutral"} className="mt-1.5" />
-          <p className="min-w-0 flex-1 leading-relaxed text-foreground [overflow-wrap:anywhere]">{toast.text}</p>
-          <button
-            type="button"
-            aria-label="关闭通知"
-            onClick={() => onDismiss(toast.id)}
-            className="-mr-1 shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      ))}
     </div>
   );
 }

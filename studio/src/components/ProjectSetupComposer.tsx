@@ -458,24 +458,18 @@ export function ProjectSetupComposer({
   const isBusy = submitting !== null || creatingSample || pickingDir;
 
   const primaryCtaLabel =
-    submitting === "start"
-      ? "正在创建并启动..."
-      : !trimmedRoot
-        ? "创建并启动服务"
-        : isSample
-          ? `启动隔离示例（${safetyShortLabel(safetyMode)}）`
-          : `创建并启动（${safetyShortLabel(safetyMode)}）`;
+    submitting === "start" ? "正在启动…" : isSample ? "启动隔离示例" : "创建并启动";
 
   const body = (
     <div className="space-y-5 [overflow-wrap:anywhere]">
       {/* Step 1: Directory or Isolated Sample */}
-      <section aria-labelledby={`setup-dir-heading-${mode}`} className="space-y-3">
+      <section aria-labelledby={`setup-dir-heading-${mode}`} className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="inline-flex size-6 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">
+            <span className="inline-flex size-6 items-center justify-center rounded-full bg-secondary font-mono text-xs font-semibold text-secondary-foreground">
               1
             </span>
-            <h2 id={`setup-dir-heading-${mode}`} className="text-base font-semibold text-foreground">
+            <h2 id={`setup-dir-heading-${mode}`} className="text-sm font-semibold text-foreground sm:text-base">
               授权目录
             </h2>
           </div>
@@ -487,96 +481,102 @@ export function ProjectSetupComposer({
           )}
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label htmlFor={`setup-project-root-${mode}`} className="sr-only">
             项目根目录绝对路径
           </Label>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              ref={projectRootInputRef}
-              id={`setup-project-root-${mode}`}
-              value={projectRoot}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-invalid={fieldError?.field === "projectRoot" ? "true" : undefined}
-              placeholder={
-                isWindows
-                  ? "粘贴项目路径（如 C:\\Users\\you\\projects\\my-app）或点右侧选择"
-                  : "粘贴项目路径（如 /Users/you/projects/my-app）或点右侧选择"
-              }
-              className={cn(
-                "min-w-0 basis-full font-mono text-xs sm:flex-1",
-                fieldError?.field === "projectRoot" && "border-destructive focus-visible:ring-destructive"
-              )}
-              onChange={(e) => {
-                const nextVal = e.target.value;
-                setProjectRoot(nextVal);
-                projectRootRef.current = nextVal;
-                syncAutoName(nextVal);
-                setInspection(null);
-                setInspectedInput("");
-                setAgentScan(null);
-                setAgentScanAttempted(false);
-                setHandoffAgents({});
-                if (fieldError?.field === "projectRoot") setFieldError(null);
-              }}
-              onBlur={(e) => {
-                const nextVal = e.currentTarget.value.trim();
-                if (nextVal) void runQuickInspect(nextVal, false);
-              }}
-            />
-            {nativePickerSupported && (
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                disabled={isBusy}
-                onClick={() => void handlePickFolder()}
-                className="shrink-0"
-              >
-                <FolderOpen className="size-3.5" aria-hidden="true" />
-                {pickingDir ? "选择中..." : dirReady ? "更换目录" : "选择文件夹"}
-              </Button>
-            )}
-
-            {!dirReady && (
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                disabled={isBusy}
-                onClick={() => void handleCreateSample()}
-                className="shrink-0"
-              >
-                <FlaskConical className="size-4" aria-hidden="true" />
-                {creatingSample ? "创建副本中..." : "试用隔离示例"}
-              </Button>
-            )}
-            {trimmedRoot && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="清空路径"
-                title="清空路径"
-                disabled={isBusy}
-                onClick={() => {
-                  setProjectRoot("");
-                  projectRootRef.current = "";
-                  setName("");
-                  setNameEditedByUser(false);
-                  nameEditedRef.current = false;
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1">
+              <Input
+                ref={projectRootInputRef}
+                id={`setup-project-root-${mode}`}
+                value={projectRoot}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={fieldError?.field === "projectRoot" ? "true" : undefined}
+                placeholder={
+                  isWindows
+                    ? "粘贴项目路径（如 C:\\Users\\you\\projects\\my-app）"
+                    : "粘贴项目路径（如 /Users/you/projects/my-app）"
+                }
+                className={cn(
+                  "font-mono text-xs",
+                  trimmedRoot && "pr-8",
+                  fieldError?.field === "projectRoot" && "border-destructive focus-visible:ring-destructive"
+                )}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setProjectRoot(nextVal);
+                  projectRootRef.current = nextVal;
+                  syncAutoName(nextVal);
                   setInspection(null);
                   setInspectedInput("");
-                  setFieldError(null);
-                  onCleared?.();
+                  setAgentScan(null);
+                  setAgentScanAttempted(false);
+                  setHandoffAgents({});
+                  if (fieldError?.field === "projectRoot") setFieldError(null);
                 }}
-                className="text-muted-foreground"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </Button>
-            )}
+                onBlur={(e) => {
+                  const nextVal = e.currentTarget.value.trim();
+                  if (nextVal) void runQuickInspect(nextVal, false);
+                }}
+              />
+              {trimmedRoot && (
+                <button
+                  type="button"
+                  aria-label="清空路径"
+                  title="清空路径"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setProjectRoot("");
+                    projectRootRef.current = "";
+                    setName("");
+                    setNameEditedByUser(false);
+                    nameEditedRef.current = false;
+                    setInspection(null);
+                    setInspectedInput("");
+                    setFieldError(null);
+                    onCleared?.();
+                  }}
+                  className="touch-target absolute right-1.5 top-1/2 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 max-sm:[&>button]:flex-1">
+              {nativePickerSupported && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="default"
+                  loading={pickingDir}
+                  disabled={isBusy}
+                  onClick={() => void handlePickFolder()}
+                  className="shrink-0"
+                >
+                  {!pickingDir && <FolderOpen className="size-3.5" aria-hidden="true" />}
+                  {pickingDir ? "选择中…" : dirReady ? "更换目录" : "选择文件夹"}
+                </Button>
+              )}
+
+              {!dirReady && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="default"
+                  loading={creatingSample}
+                  disabled={isBusy}
+                  onClick={() => void handleCreateSample()}
+                  className="shrink-0"
+                >
+                  {!creatingSample && <FlaskConical className="size-3.5" aria-hidden="true" />}
+                  {creatingSample ? "创建中…" : "试用隔离示例"}
+                </Button>
+              )}
+            </div>
           </div>
 
           {fieldError?.field === "projectRoot" && (
@@ -589,7 +589,7 @@ export function ProjectSetupComposer({
             {inspecting ? (
               <span className="inline-flex items-center gap-1.5">
                 <RefreshCw className="size-3 animate-spin" aria-hidden="true" />
-                正在检测目录与本机环境...
+                正在检测目录与本机环境…
               </span>
             ) : hasCurrentInspection && inspection ? (
               <>
@@ -629,10 +629,10 @@ export function ProjectSetupComposer({
       <section aria-labelledby={`setup-client-heading-${mode}`} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="inline-flex size-6 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">
+            <span className="inline-flex size-6 items-center justify-center rounded-full bg-secondary font-mono text-xs font-semibold text-secondary-foreground">
               2
             </span>
-            <h2 id={`setup-client-heading-${mode}`} className="text-base font-semibold text-foreground">
+            <h2 id={`setup-client-heading-${mode}`} className="text-sm font-semibold text-foreground sm:text-base">
               选择接入方式
             </h2>
           </div>
@@ -642,8 +642,8 @@ export function ProjectSetupComposer({
 
         {!isPublicMode && (
           <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-            <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            {nextStepText}
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
+            <span>{nextStepText}</span>
           </p>
         )}
 
@@ -670,10 +670,12 @@ export function ProjectSetupComposer({
         onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
         className="studio-disclosure border-y border-border"
       >
-        <summary className="flex select-none items-center justify-between gap-2 rounded-md py-4 text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="flex select-none items-center justify-between gap-2 rounded-md py-3.5 text-sm hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
             <ChevronDown className="disclosure-chevron size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span>权限<span className="max-[359px]:hidden">模式</span>与高级设置</span>
+            <span>
+              权限<span className="max-[359px]:hidden">模式</span>与高级设置
+            </span>
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             <Badge variant={safetyBadgeVariant(safetyMode)}>{safetyShortLabel(safetyMode)}</Badge>
@@ -689,7 +691,7 @@ export function ProjectSetupComposer({
             <SafetyModePicker name={`setup-safety-${mode}`} value={safetyMode} onChange={setSafetyMode} />
 
             {safetyMode === "sandbox-plus-handoff" && (
-              <div className="mt-2 space-y-2.5 rounded-md border border-border bg-secondary/40 p-3">
+              <div className="mt-2 space-y-2.5 rounded-xl border border-border bg-secondary/30 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                     <Bot className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -709,7 +711,7 @@ export function ProjectSetupComposer({
                       onClick={() => void runAgentScan()}
                     >
                       <RefreshCw className={cn("size-3", scanningAgents && "animate-spin")} aria-hidden="true" />
-                      {scanningAgents ? "扫描中..." : "重新扫描"}
+                      {scanningAgents ? "扫描中…" : "重新扫描"}
                     </Button>
                   </div>
                 </div>
@@ -723,10 +725,10 @@ export function ProjectSetupComposer({
                       <label
                         key={id}
                         className={cn(
-                          "flex items-start gap-2.5 rounded-md border px-2.5 py-2 text-xs transition-colors",
+                          "flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
                           found
                             ? checked
-                              ? "cursor-pointer border-foreground/30 bg-card"
+                              ? "cursor-pointer border-brand-border bg-card"
                               : "cursor-pointer border-border bg-background/60 hover:bg-hover"
                             : "cursor-not-allowed border-border/60 bg-background/30 opacity-70"
                         )}
@@ -760,7 +762,7 @@ export function ProjectSetupComposer({
             )}
 
             {safetyMode === "workspace-direct-edit" && (
-              <div className="space-y-1 rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
+              <div className="space-y-1 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
                 <p className="break-all">
                   可写目录：
                   <code className="font-mono text-foreground">
@@ -779,7 +781,7 @@ export function ProjectSetupComposer({
           {/* Name & Port */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor={`setup-name-${mode}`}>项目显示名称（默认自动跟随目录名）</Label>
+              <Label htmlFor={`setup-name-${mode}`}>项目显示名称（默认跟随目录名）</Label>
               <Input
                 id={`setup-name-${mode}`}
                 value={name}
@@ -820,7 +822,7 @@ export function ProjectSetupComposer({
 
           {/* Public Mode Relay Optional Parameters */}
           {isPublicMode && (
-            <div className="grid grid-cols-1 gap-3 rounded-md border border-border bg-secondary/40 p-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor={`setup-relay-conn-${mode}`}>Connector ID（可选）</Label>
                 <Input
@@ -837,6 +839,7 @@ export function ProjectSetupComposer({
                     type="button"
                     variant="outline"
                     size="xs"
+                    loading={detectingProxy}
                     disabled={detectingProxy}
                     onClick={async () => {
                       setDetectingProxy(true);
@@ -856,8 +859,8 @@ export function ProjectSetupComposer({
                       }
                     }}
                   >
-                    <Globe className="size-3" aria-hidden="true" />
-                    {detectingProxy ? "检测中..." : "检测代理"}
+                    {!detectingProxy && <Globe className="size-3" aria-hidden="true" />}
+                    {detectingProxy ? "检测中…" : "检测代理"}
                   </Button>
                 </div>
                 <Input
@@ -885,7 +888,7 @@ export function ProjectSetupComposer({
         <Alert
           variant="destructive"
           role="alert"
-          className="max-h-24 overflow-auto flex flex-wrap items-center justify-between gap-2"
+          className="flex max-h-24 flex-wrap items-center justify-between gap-2 overflow-auto"
         >
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{fieldError.message}</span>
           {fieldError.field !== "general" && (
@@ -903,23 +906,28 @@ export function ProjectSetupComposer({
       )}
 
       {/* Confirmation Summary & Primary Footer Actions */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div
           className={cn(
             "setup-footer-summary min-w-0 space-y-1 text-xs text-muted-foreground md:flex-1",
             renderModal && "max-md:hidden"
           )}
         >
-          <div className="flex items-start gap-1.5">
-            <StatusDot tone={dirReady ? "success" : "neutral"} className="mt-1" />
-            <span className="min-w-0 flex-1 truncate font-medium leading-snug text-foreground" title={displayName}>
-              {trimmedRoot ? displayName || "未命名项目" : "选好目录并确认后才会授权"}
+          <div className="flex items-center gap-1.5">
+            <StatusDot tone={dirReady ? "success" : "neutral"} />
+            <span className="min-w-0 truncate font-medium leading-snug text-foreground" title={displayName}>
+              {trimmedRoot ? displayName || "未命名项目" : "请先选择项目文件夹或试用示例"}
             </span>
+            {trimmedRoot && (
+              <Badge variant={safetyBadgeVariant(safetyMode)} className="shrink-0">
+                {safetyShortLabel(safetyMode)}
+              </Badge>
+            )}
           </div>
           {trimmedRoot && (
-            <p className="pl-3">
+            <p className="pl-3 font-mono tabular-nums">
               {saveForLater
-                ? "可先保存项目，填入中继地址后再启动。"
+                ? "可先保存项目，填入中继地址后再启动"
                 : `${tunnelShortLabel(effectiveTunnel, effectiveTransport.relayAuthMode)} · :${port}`}
             </p>
           )}
@@ -932,30 +940,36 @@ export function ProjectSetupComposer({
                 取消
               </Button>
             </form>
-          ) : onCancel && (
-            <Button type="button" variant="ghost" disabled={submitting !== null} onClick={onCancel}>
-              返回
-            </Button>
+          ) : (
+            onCancel && (
+              <Button type="button" variant="ghost" disabled={submitting !== null} onClick={onCancel}>
+                返回
+              </Button>
+            )
           )}
           <Button
             type="button"
             variant={saveForLater ? "default" : "outline"}
             size="default"
+            loading={submitting === "save"}
             disabled={isBusy || !trimmedRoot}
+            title={!trimmedRoot ? "请先选择项目文件夹或试用隔离示例" : undefined}
             onClick={() => void handleSubmit(false)}
           >
-            <Save className="size-3.5" aria-hidden="true" />
-            {submitting === "save" ? "保存中..." : "仅保存项目"}
+            {submitting !== "save" && <Save className="size-3.5" aria-hidden="true" />}
+            {submitting === "save" ? "保存中…" : "仅保存项目"}
           </Button>
           {!saveForLater && (
             <Button
               type="button"
               size="default"
-              disabled={isBusy}
+              loading={submitting === "start"}
+              disabled={isBusy || !trimmedRoot}
+              title={!trimmedRoot ? "请先选择项目文件夹或试用隔离示例" : undefined}
               className="max-sm:w-full"
               onClick={() => void handleSubmit(true)}
             >
-              <Play className="size-3.5" aria-hidden="true" />
+              {submitting !== "start" && <Play className="size-3.5" aria-hidden="true" />}
               {primaryCtaLabel}
             </Button>
           )}

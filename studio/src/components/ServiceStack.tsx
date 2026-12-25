@@ -57,7 +57,7 @@ const seam = "M-64 10 -9 38Q0 42.5 9 38L64 10";
 function StackArt() {
   const id = React.useId();
   return (
-    <svg className="stack-art" viewBox="0 0 184 142" fill="none" aria-hidden="true">
+    <svg className="stack-art" viewBox="0 0 184 128" fill="none" aria-hidden="true">
       <defs>
         <linearGradient id={id + "-plate"} x1="0" y1="0" x2="1" y2=".7">
           <stop stopColor="var(--surface-elevated)" />
@@ -74,7 +74,7 @@ function StackArt() {
           <stop offset=".8" stopColor="var(--foreground)" />
         </linearGradient>
       </defs>
-      <g transform="translate(92 92)" strokeLinejoin="round" strokeLinecap="round">
+      <g transform="translate(92 80)" strokeLinejoin="round" strokeLinecap="round">
         <path d={lid} transform="translate(0 10) scale(1.18)" stroke="var(--input)" strokeDasharray="2 5" />
         {[0, 1, 2].map((n) => (
           <g className={`stack-deck stack-deck-${n}`} key={n}>
@@ -164,11 +164,11 @@ export function ServiceStack({
   const setup = !running && (needsRelay || cliOnly);
   const label =
     phase === "starting"
-      ? "启动中"
+      ? "启动中…"
       : phase === "stopping"
-        ? "停止中"
+        ? "停止中…"
         : phase === "restarting"
-          ? "重启中"
+          ? "重启中…"
           : running
             ? "停止服务"
             : cliOnly
@@ -198,7 +198,11 @@ export function ServiceStack({
       >
         <StackArt />
         <span className="stack-action">
-          <Icon aria-hidden="true" className={action ? "size-3.5 animate-spin" : "size-3.5"} />
+          {running && !action ? (
+            <span aria-hidden="true" className="stack-action-dot" />
+          ) : (
+            <Icon aria-hidden="true" className={action ? "size-3.5 animate-spin" : "size-3.5"} />
+          )}
           {label}
         </span>
       </button>

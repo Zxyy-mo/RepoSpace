@@ -36,17 +36,18 @@ export function RelaySetupFields({
       : invalid
         ? "请使用以 https:// 开头的中继地址，去掉路径、参数和登录信息。"
         : null;
+
   return (
     <div className="space-y-3 pt-2 [overflow-wrap:anywhere]">
       <div className="space-y-1">
-        <h3 className="font-semibold">连接你的 Cloudflare 中继</h3>
+        <h3 className="text-sm font-semibold text-foreground">连接你的 Cloudflare 中继</h3>
         <p className="text-xs leading-relaxed text-muted-foreground">
           自行部署 Worker Relay 后，可将同一个项目地址添加到多个客户端，分别通过 OAuth 2.1 授权。
         </p>
       </div>
       <WorkerRelayDeployGuide deployed={Boolean(origin)} context={context} />
       {children}
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <Label htmlFor={id}>中继地址（Worker Base URL）</Label>
         <Input
           ref={urlRef}
@@ -68,7 +69,7 @@ export function RelaySetupFields({
             );
           }}
           placeholder="https://repospace-relay.your-name.workers.dev"
-          className="aria-invalid:border-destructive"
+          className="font-mono text-xs"
         />
         {urlError && (
           <p id={id + "-error"} role="alert" className="text-xs text-destructive">
@@ -76,7 +77,7 @@ export function RelaySetupFields({
           </p>
         )}
         {origin && (
-          <label className="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+          <label className="flex cursor-pointer items-start gap-2 pt-1 text-xs leading-relaxed text-muted-foreground">
             <input
               ref={approvalRef}
               type="checkbox"
@@ -91,7 +92,7 @@ export function RelaySetupFields({
               className="mt-1 size-3.5 shrink-0"
             />
             <span>
-              我确认 <code className="text-foreground">{origin}</code> 归我所有，并允许向它发送配对令牌。
+              我确认 <code className="font-mono text-foreground">{origin}</code> 归我所有，并允许向它发送配对令牌。
             </span>
           </label>
         )}
@@ -102,7 +103,7 @@ export function RelaySetupFields({
         )}
       </div>
       {origin && values.relayUrlApproved && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <Label htmlFor={id + "-token"}>配对令牌（RELAY_ADMIN_TOKEN）</Label>
           <Input
             id={id + "-token"}

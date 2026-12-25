@@ -218,13 +218,13 @@ export function HandoffWorker({
     : 0;
 
   return (
-    <div className="studio-panel mt-5 overflow-hidden">
+    <div className="mt-4 overflow-hidden rounded-xl border border-border bg-secondary/20">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-muted/35 px-4 py-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-secondary/35 px-4 py-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <span
             aria-hidden="true"
-            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground/80 shadow-xs"
+            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-foreground/80"
           >
             <Bot className="size-3.5" />
           </span>
@@ -288,7 +288,7 @@ export function HandoffWorker({
       )}
 
       {!scanError && (lastActionNote || (scanResult && foundTotalCount > 0 && fillableEmptyCount > 0)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/15 px-4 py-2 text-xs text-muted-foreground">
           <div className="flex min-w-0 items-center gap-1.5">
             <CheckCircle2 className="size-3.5 shrink-0 text-status-success" aria-hidden="true" />
             <span className="min-w-0">
@@ -312,11 +312,7 @@ export function HandoffWorker({
             (candidate) => !samePath(candidate, trimmed) && !samePath(candidate, discovered?.path)
           );
 
-          const dotTone = shimWarning
-            ? "warning"
-            : trimmed
-              ? "success"
-              : "neutral";
+          const dotTone = shimWarning ? "warning" : trimmed ? "success" : "neutral";
 
           return (
             <div key={agent.id} className="space-y-2 px-4 py-3.5 transition-colors hover:bg-hover/35">
@@ -324,7 +320,10 @@ export function HandoffWorker({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <StatusDot tone={dotTone} />
-                  <Label htmlFor={`agent-${agent.id}`} className="mb-0 cursor-pointer text-xs font-semibold text-foreground">
+                  <Label
+                    htmlFor={`agent-${agent.id}`}
+                    className="mb-0 cursor-pointer text-xs font-semibold text-foreground"
+                  >
                     {agent.label}
                   </Label>
                   <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
@@ -351,9 +350,7 @@ export function HandoffWorker({
                       onClick={() => setAgentPath(agent.id, discovered.path!)}
                     >
                       <Sparkles className="size-3" aria-hidden="true" />
-                      <span>
-                        填入{discovered.source ? ` (${SOURCE_LABELS[discovered.source]})` : ""}
-                      </span>
+                      <span>填入{discovered.source ? ` (${SOURCE_LABELS[discovered.source]})` : ""}</span>
                     </Button>
                   ) : scanResult ? (
                     <Badge variant="outline">未检测到</Badge>
@@ -383,7 +380,7 @@ export function HandoffWorker({
                       aria-label={`清空 ${agent.label}`}
                       title="清空路径"
                       onClick={() => setAgentPath(agent.id, "")}
-                      className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground cursor-pointer"
+                      className="touch-target absolute right-1.5 inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <X className="size-3.5" aria-hidden="true" />
                     </button>
@@ -394,13 +391,14 @@ export function HandoffWorker({
                     type="button"
                     variant="outline"
                     size="default"
+                    loading={pickingAgent === agent.id}
                     disabled={pickingAgent !== null}
                     onClick={() => void handlePickAgentFile(agent.id)}
                     className="shrink-0"
                     title="从系统文件管理器选择可执行文件"
                   >
-                    <FolderOpen className="size-3.5" aria-hidden="true" />
-                    <span>{pickingAgent === agent.id ? "选择中..." : "浏览"}</span>
+                    {pickingAgent !== agent.id && <FolderOpen className="size-3.5" aria-hidden="true" />}
+                    <span>{pickingAgent === agent.id ? "选择中…" : "浏览"}</span>
                   </Button>
                 )}
               </div>
@@ -457,7 +455,7 @@ export function HandoffWorker({
                       key={candidate}
                       type="button"
                       onClick={() => setAgentPath(agent.id, candidate)}
-                      className="max-w-full truncate rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground/80 transition-colors hover:bg-hover cursor-pointer"
+                      className="max-w-full cursor-pointer truncate rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs text-foreground/80 transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       title={candidate}
                     >
                       {candidate}
@@ -467,9 +465,7 @@ export function HandoffWorker({
               )}
 
               {agent.permissionNote && (trimmed || discovered?.found) && (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {agent.permissionNote}
-                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{agent.permissionNote}</p>
               )}
 
               {!trimmed && scanResult && !discovered?.found && (

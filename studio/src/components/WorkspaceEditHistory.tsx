@@ -37,13 +37,21 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="mt-4 space-y-3">
-      <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void perform(refresh)}>
-        {history ? (
-          <RefreshCw aria-hidden="true" className="size-4" />
-        ) : (
-          <History aria-hidden="true" className="size-4" />
-        )}
+    <div className="mt-4 space-y-3 border-t border-border pt-4">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        loading={pending}
+        disabled={pending}
+        onClick={() => void perform(refresh)}
+      >
+        {!pending &&
+          (history ? (
+            <RefreshCw aria-hidden="true" className="size-3.5" />
+          ) : (
+            <History aria-hidden="true" className="size-3.5" />
+          ))}
         {history ? "刷新变更记录" : "查看变更记录"}
       </Button>
       {error && (
@@ -52,12 +60,12 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
         </Alert>
       )}
       {history?.length === 0 && (
-        <p role="status" className="rounded-xl bg-secondary/60 px-4 py-3 text-sm text-muted-foreground">
+        <p role="status" className="rounded-lg border border-border/70 bg-secondary/40 px-3.5 py-2.5 text-xs text-muted-foreground">
           暂无最近变更。
         </p>
       )}
       {history && history.length > 0 && (
-        <ul className="divide-y rounded-xl border bg-card">
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-secondary/15">
           {history.map((change) => (
             <li key={change.changeId}>
               <Button
@@ -65,7 +73,7 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
                 variant="ghost"
                 size="sm"
                 aria-pressed={detail?.change.changeId === change.changeId}
-                className="h-auto w-full flex-wrap justify-start py-3 text-left whitespace-normal aria-pressed:bg-selected"
+                className="h-auto w-full flex-wrap justify-start rounded-none py-2.5 text-left whitespace-normal aria-pressed:bg-selected"
                 disabled={pending}
                 onClick={() =>
                   void perform(async () => {
@@ -75,7 +83,9 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
                   })
                 }
               >
-                <span className="tabular-nums">{new Date(change.createdAt * 1000).toLocaleString()}</span>
+                <span className="font-mono text-xs tabular-nums">
+                  {new Date(change.createdAt * 1000).toLocaleString()}
+                </span>
                 <span className="text-xs text-muted-foreground">{change.changes.length} 个文件</span>
                 <Badge variant={change.status === "interrupted" ? "warning" : "secondary"} className="ml-auto">
                   {changeStatus[change.status]}
@@ -86,18 +96,18 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
         </ul>
       )}
       {detail && (
-        <div className="studio-panel space-y-3 p-4">
+        <div className="space-y-3 rounded-xl border border-border bg-secondary/20 p-3.5">
           {detail.change.conflicts?.map((relative) => (
-            <p key={relative} className="break-all text-xs">
+            <p key={relative} className="break-all text-xs text-status-warning">
               需要检查 {relative}
             </p>
           ))}
           {detail.files.map((file, index) => (
             <details key={file.path} className="studio-disclosure">
               <summary className="flex items-center gap-2 py-1 text-sm">
-                <ChevronDown className="disclosure-chevron size-4 shrink-0" aria-hidden="true" />
+                <ChevronDown className="disclosure-chevron size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <Badge>{operationLabel[detail.change.changes[index].action]}</Badge>
-                <code className="break-all text-xs">{file.path}</code>
+                <code className="break-all font-mono text-xs">{file.path}</code>
               </summary>
               <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-2">
                 {(["before", "after"] as const).map((side) => (
@@ -106,7 +116,7 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
                       {side === "before" ? "修改前" : "修改后"}
                       {file[`${side}Truncated`] ? "（节选）" : ""}
                     </p>
-                    <pre className="code-surface mt-1 max-h-48 overflow-auto rounded-md border p-3 text-xs leading-5">
+                    <pre className="code-surface mt-1 max-h-48 overflow-auto rounded-md border p-3 font-mono text-xs leading-5">
                       {file[side] ?? "—"}
                     </pre>
                   </div>
@@ -117,11 +127,12 @@ export function WorkspaceEditHistory({ projectId }: { projectId: string }) {
           {detail.change.status === "applied" &&
             detail.change.changes.length > 0 &&
             (confirmation ? (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 pt-1">
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="danger-outline"
                   size="sm"
+                  loading={pending}
                   disabled={pending}
                   onClick={() =>
                     void perform(async () => {

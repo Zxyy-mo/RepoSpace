@@ -4,18 +4,19 @@ import {
   CheckCircle2,
   ChevronDown,
   FolderGit2,
+  Globe,
+  MinusCircle,
+  Play,
   Plug,
   RefreshCw,
+  RotateCcw,
+  Save,
   ShieldCheck,
   SlidersHorizontal,
   Terminal,
-  type LucideIcon,
-  Globe,
-  Play,
-  Save,
   Trash2,
   X,
-  MinusCircle
+  type LucideIcon
 } from "lucide-react";
 import {
   detectLocalProxyApi,
@@ -47,7 +48,7 @@ import { HandoffWorker } from "./HandoffWorker";
 import { AccessModePicker, SafetyModePicker } from "./AccessModePicker";
 import { RelaySetupFields } from "./RelaySetupFields";
 import { cn } from "@/lib/utils";
-import { Alert, Badge, Button, CodeBlock, Input, Label, Select, StatusDot } from "./ui";
+import { Alert, Button, CodeBlock, Input, Label, Select, StatusDot } from "./ui";
 
 export type ConfigFormValues = {
   handoffAgents: AgentPaths;
@@ -87,6 +88,7 @@ export function ConfigTab({
   onConvertMode,
   onInspect,
   onSaveOnly,
+  onDiscard,
   onApplyAndStart,
   onOpenApprovals,
   onRemoveProject
@@ -105,6 +107,7 @@ export function ConfigTab({
   onConvertMode: (targetMode: StudioAccessMode) => void;
   onInspect: () => void;
   onSaveOnly?: () => void;
+  onDiscard?: () => void;
   onApplyAndStart: (event: React.FormEvent<HTMLFormElement>) => void;
   onOpenApprovals?: () => void;
   onRemoveProject: () => void;
@@ -156,6 +159,35 @@ export function ConfigTab({
     }
   }
 
+  const dangerStrip = (
+    <section
+      aria-label="从工作台移除项目"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/25 bg-card px-4 py-3.5 sm:px-5"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+          <Trash2 className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <span>从工作台移除「{project.name}」</span>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          仅停止桥接服务并从侧边栏移除记录，绝不会删除硬盘中的项目代码（
+          <code className="font-mono text-foreground/85">{project.projectRoot}</code>）。
+        </p>
+      </div>
+      <Button
+        type="button"
+        variant="danger-outline"
+        size="sm"
+        disabled={busyAction !== null}
+        onClick={onRemoveProject}
+        className="shrink-0"
+      >
+        <Trash2 className="size-3.5" aria-hidden="true" />
+        移除项目
+      </Button>
+    </section>
+  );
+
   if (isReadOnlyMode) {
     const activeTunnel = isRunning ? (status?.tunnelMode ?? project.tunnel) : project.tunnel;
     const activeRelayAuth = isRunning
@@ -196,9 +228,9 @@ export function ConfigTab({
                     : "该项目保留了原来的启动配置。你可以继续按原配置启停，或在下方切换接入方式。"
               }
               action={
-                <Button variant="outline" size="sm" onClick={onInspect} disabled={inspecting}>
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  {inspecting ? "检测中..." : "重新检测"}
+                <Button variant="outline" size="sm" loading={inspecting} onClick={onInspect} disabled={inspecting}>
+                  {!inspecting && <RefreshCw className="size-3.5" aria-hidden="true" />}
+                  {inspecting ? "检测中…" : "重新检测"}
                 </Button>
               }
             >
@@ -211,7 +243,7 @@ export function ConfigTab({
                     </div>
                     <p>请用原来的 CLI 命令重启。改用 Studio 管理后，这些自定义参数将不再生效。</p>
                     <CodeBlock
-                      title="CLI 启动基础命令（请附带你的原始自定义参数）"
+                      title="CLI 启动基础命令（请附带原始自定义参数）"
                       code={cliStartGuidanceCommand(project.projectRoot, platform)}
                     />
                   </Alert>
@@ -230,7 +262,7 @@ export function ConfigTab({
                   </Alert>
                 )}
 
-                <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-y py-4 text-sm sm:grid-cols-2">
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-y border-border py-4 text-sm sm:grid-cols-2">
                   <ReadOnlyField
                     label="管理来源"
                     value={
@@ -274,7 +306,7 @@ export function ConfigTab({
                 </dl>
 
                 {inspection && (
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <EnvPill
                       ok={inspection.isDirectory}
                       label="目录状态"
@@ -299,7 +331,7 @@ export function ConfigTab({
               </div>
             </ConfigSection>
 
-            {/* 2. Explicit Switch to 3 Studio Modes (not shown during temporary CLI override of an already-Studio project) */}
+            {/* 2. Explicit Switch to 3 Studio Modes */}
             {!isCliOverride && (
               <ConfigSection
                 icon={ArrowRightLeft}
@@ -309,7 +341,7 @@ export function ConfigTab({
                 <div className="space-y-3">
                   <AccessModePicker name="convertStudioMode" value={convertTarget} onChange={setConvertTarget} />
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
                     <span className="min-w-0 flex-1 leading-relaxed text-muted-foreground">
                       {isRunning
                         ? "切换会保存新配置。当前服务会继续运行，停止后再启动即可使用新配置。"
@@ -318,43 +350,20 @@ export function ConfigTab({
                     <Button
                       type="button"
                       size="sm"
+                      loading={busyAction === "convert"}
                       disabled={busyAction !== null}
                       onClick={() => onConvertMode(convertTarget)}
                     >
-                      <ArrowRightLeft className="size-3.5" aria-hidden="true" />
-                      {busyAction === "convert" ? "切换中..." : `切换为 ${targetOption.shortLabel}`}
+                      {busyAction !== "convert" && <ArrowRightLeft className="size-3.5" aria-hidden="true" />}
+                      {busyAction === "convert" ? "切换中…" : `切换为 ${targetOption.shortLabel}`}
                     </Button>
                   </div>
                 </div>
               </ConfigSection>
             )}
 
-            {/* 3. Remove Project */}
-            <ConfigSection
-              icon={Trash2}
-              title="从工作台移除项目"
-              description="仅停止该项目的本地桥接服务并从 Studio 侧边栏移除记录，绝不会删除你硬盘里的任何源代码。"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-card px-4 py-3">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="text-xs font-medium text-foreground">移除「{project.name}」</div>
-                  <p className="truncate font-mono text-xs text-muted-foreground" title={project.projectRoot}>
-                    {project.projectRoot}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busyAction !== null}
-                  onClick={onRemoveProject}
-                  className="shrink-0 border-destructive/35 text-destructive hover:bg-destructive hover:text-destructive-foreground"
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                  从工作台移除
-                </Button>
-              </div>
-            </ConfigSection>
+            {/* 3. Flat Danger Strip */}
+            {dangerStrip}
           </div>
         </div>
       </div>
@@ -365,7 +374,7 @@ export function ConfigTab({
   const saveStatusText = needsRelay
     ? "启动前请填写并确认中继地址"
     : dirty
-      ? "有未保存的更改"
+      ? "有未保存的配置更改"
       : isRunning
         ? "当前配置已生效，服务运行中"
         : "服务已停止";
@@ -385,9 +394,9 @@ export function ConfigTab({
               </>
             }
             action={
-              <Button variant="outline" size="sm" onClick={onInspect} disabled={inspecting}>
+              <Button variant="outline" size="sm" loading={inspecting} onClick={onInspect} disabled={inspecting}>
                 <RefreshCw className="size-3.5" aria-hidden="true" />
-                {inspecting ? "检测中..." : "重新检测"}
+                {inspecting ? "检测中…" : "重新检测"}
               </Button>
             }
           >
@@ -415,7 +424,7 @@ export function ConfigTab({
             </div>
 
             {inspection && (
-              <div className="mt-3 grid grid-cols-3 gap-2">
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <EnvPill
                   ok={inspection.isDirectory}
                   label="目录状态"
@@ -486,10 +495,10 @@ export function ConfigTab({
                       </Alert>
                     )}
                 </RelaySetupFields>
-                <details className="studio-disclosure space-y-3">
-                  <summary className="flex items-center gap-2 text-xs text-muted-foreground">
+                <details className="studio-disclosure space-y-3 border-t border-border pt-3">
+                  <summary className="flex items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground">
                     <ChevronDown className="disclosure-chevron size-4" aria-hidden="true" />
-                    连接器与出站代理{values.relayProxyUrl && " · 已设置代理"}
+                    <span>连接器与出站代理{values.relayProxyUrl ? " · 已设置代理" : ""}</span>
                   </summary>
                   <div className="space-y-1.5">
                     <Label htmlFor="cfg-relay-conn">Connector ID（可选）</Label>
@@ -508,11 +517,12 @@ export function ConfigTab({
                         type="button"
                         variant="outline"
                         size="xs"
+                        loading={detectingProxy}
                         disabled={detectingProxy}
                         onClick={() => void handleDetectSystemProxy()}
                       >
-                        <Globe className="size-3" aria-hidden="true" />
-                        {detectingProxy ? "检测中..." : "检测系统代理"}
+                        {!detectingProxy && <Globe className="size-3" aria-hidden="true" />}
+                        {detectingProxy ? "检测中…" : "检测系统代理"}
                       </Button>
                     </div>
                     <div className="relative">
@@ -536,7 +546,7 @@ export function ConfigTab({
                             onChange({ relayProxyUrl: "" });
                             setProxyDetectHint(null);
                           }}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground"
+                          className="touch-target absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <X className="size-3.5" aria-hidden="true" />
                         </button>
@@ -577,12 +587,12 @@ export function ConfigTab({
                 onChange={(safetyMode) => onChange({ safetyMode })}
               />
               {values.safetyMode === "workspace-direct-edit" && (
-                <div className="space-y-1 text-xs text-muted-foreground">
+                <div className="space-y-1 pt-1 text-xs text-muted-foreground">
                   <p className="break-all">
-                    可写目录 <code>{project.projectRoot}</code>
+                    可写目录 <code className="font-mono text-foreground">{project.projectRoot}</code>
                   </p>
                   {inspection?.directEditAvailable === false && (
-                    <p>
+                    <p className="text-status-warning">
                       当前目录无法启用直改。请使用 macOS 或 Linux、可用的 Python 3，且项目目录需独立于运行中的 RepoSpace
                       安装。
                     </p>
@@ -615,134 +625,109 @@ export function ConfigTab({
               isPublicMode ? "本机向中继发起连接，无需开放入站端口。" : "仅监听本机 127.0.0.1，使用独立的随机令牌。"
             }
           >
-            <div className="space-y-4">
-              <details className="studio-disclosure rounded-md border border-border">
-                <summary className="flex select-none items-center gap-2 rounded-md px-3.5 py-2.5 text-xs font-medium hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <ChevronDown className="disclosure-chevron size-4 text-muted-foreground" aria-hidden="true" />
-                  <span>端口、工具、会话和允许访问的来源</span>
-                </summary>
-                <div className="grid grid-cols-1 gap-3 border-t border-border p-3.5 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-port">本机 MCP 监听端口</Label>
-                    <Input
-                      id="cfg-port"
-                      name="cfgPort"
-                      inputMode="numeric"
-                      value={values.port}
-                      onChange={(e) => onChange({ port: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-max-read">单次读取上限（字节）</Label>
-                    <Input
-                      id="cfg-max-read"
-                      name="cfgMaxReadBytes"
-                      inputMode="numeric"
-                      value={values.maxReadBytes}
-                      onChange={(e) => onChange({ maxReadBytes: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-max-batch-read">批量读取上限（字节）</Label>
-                    <Input
-                      id="cfg-max-batch-read"
-                      name="cfgMaxBatchReadBytes"
-                      inputMode="numeric"
-                      value={values.maxBatchReadBytes}
-                      onChange={(e) => onChange({ maxBatchReadBytes: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-max-output">沙箱命令输出上限（字节）</Label>
-                    <Input
-                      id="cfg-max-output"
-                      name="cfgMaxOutputBytes"
-                      inputMode="numeric"
-                      value={values.maxOutputBytes}
-                      onChange={(e) => onChange({ maxOutputBytes: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-tool-profile">工具暴露档位</Label>
-                    <Select
-                      id="cfg-tool-profile"
-                      name="cfgToolProfile"
-                      value={values.toolProfile}
-                      onChange={(e) => onChange({ toolProfile: e.target.value as ToolProfile })}
-                    >
-                      <option value="compact">compact（精简 6~9 工具，适合浏览器扩展）</option>
-                      <option value="full">full（完整 17 基础工具，适合原生远端 MCP）</option>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-result-mode">工具返回格式</Label>
-                    <Select
-                      id="cfg-result-mode"
-                      name="cfgToolResultMode"
-                      value={values.toolResultMode}
-                      onChange={(e) => onChange({ toolResultMode: e.target.value as ToolResultMode })}
-                    >
-                      <option value="text-and-structured">text-and-structured（推荐：兼容全部客户端）</option>
-                      <option value="summary-only">summary-only（仅结构化客户端旧模式）</option>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-session-mode">Streamable HTTP 会话模式</Label>
-                    <Select
-                      id="cfg-session-mode"
-                      name="cfgSessionMode"
-                      value={values.sessionMode}
-                      onChange={(e) => onChange({ sessionMode: e.target.value as SessionMode })}
-                    >
-                      <option value="auto">auto（推荐：同时兼容 Stateful 与 Stateless）</option>
-                      <option value="stateful">stateful（严格要求 mcp-session-id）</option>
-                      <option value="stateless">stateless（纯无状态 POST）</option>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cfg-origins">允许的 Origin（逗号分隔）</Label>
-                    <Input
-                      id="cfg-origins"
-                      name="cfgAllowedOrigins"
-                      value={values.allowedOriginsText}
-                      onChange={(e) => onChange({ allowedOriginsText: e.target.value })}
-                    />
-                  </div>
+            <details className="studio-disclosure">
+              <summary className="flex select-none items-center gap-2 rounded-md py-1 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <ChevronDown className="disclosure-chevron size-4" aria-hidden="true" />
+                <span>端口、工具、会话和允许访问的来源</span>
+              </summary>
+              <div className="mt-3 grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-port">本机 MCP 监听端口</Label>
+                  <Input
+                    id="cfg-port"
+                    name="cfgPort"
+                    inputMode="numeric"
+                    value={values.port}
+                    onChange={(e) => onChange({ port: e.target.value })}
+                  />
                 </div>
-              </details>
-            </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-max-read">单次读取上限（字节）</Label>
+                  <Input
+                    id="cfg-max-read"
+                    name="cfgMaxReadBytes"
+                    inputMode="numeric"
+                    value={values.maxReadBytes}
+                    onChange={(e) => onChange({ maxReadBytes: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-max-batch-read">批量读取上限（字节）</Label>
+                  <Input
+                    id="cfg-max-batch-read"
+                    name="cfgMaxBatchReadBytes"
+                    inputMode="numeric"
+                    value={values.maxBatchReadBytes}
+                    onChange={(e) => onChange({ maxBatchReadBytes: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-max-output">沙箱命令输出上限（字节）</Label>
+                  <Input
+                    id="cfg-max-output"
+                    name="cfgMaxOutputBytes"
+                    inputMode="numeric"
+                    value={values.maxOutputBytes}
+                    onChange={(e) => onChange({ maxOutputBytes: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-tool-profile">工具暴露档位</Label>
+                  <Select
+                    id="cfg-tool-profile"
+                    name="cfgToolProfile"
+                    value={values.toolProfile}
+                    onChange={(e) => onChange({ toolProfile: e.target.value as ToolProfile })}
+                  >
+                    <option value="compact">compact（精简 6~9 工具，适合浏览器扩展）</option>
+                    <option value="full">full（完整 17 基础工具，适合原生远端 MCP）</option>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-result-mode">工具返回格式</Label>
+                  <Select
+                    id="cfg-result-mode"
+                    name="cfgToolResultMode"
+                    value={values.toolResultMode}
+                    onChange={(e) => onChange({ toolResultMode: e.target.value as ToolResultMode })}
+                  >
+                    <option value="text-and-structured">text-and-structured（推荐：兼容全部客户端）</option>
+                    <option value="summary-only">summary-only（仅结构化客户端旧模式）</option>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-session-mode">Streamable HTTP 会话模式</Label>
+                  <Select
+                    id="cfg-session-mode"
+                    name="cfgSessionMode"
+                    value={values.sessionMode}
+                    onChange={(e) => onChange({ sessionMode: e.target.value as SessionMode })}
+                  >
+                    <option value="auto">auto（推荐：同时兼容 Stateful 与 Stateless）</option>
+                    <option value="stateful">stateful（严格要求 mcp-session-id）</option>
+                    <option value="stateless">stateless（纯无状态 POST）</option>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cfg-origins">允许的 Origin（逗号分隔）</Label>
+                  <Input
+                    id="cfg-origins"
+                    name="cfgAllowedOrigins"
+                    value={values.allowedOriginsText}
+                    onChange={(e) => onChange({ allowedOriginsText: e.target.value })}
+                  />
+                </div>
+              </div>
+            </details>
           </ConfigSection>
 
-          {/* 5. Remove Project */}
-          <ConfigSection
-            icon={Trash2}
-            title="从工作台移除项目"
-            description="仅停止该项目的本地桥接服务（及托管 Agent Worker）并从 Studio 侧边栏移除记录，绝不会删除你硬盘里的任何源代码。"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-card px-4 py-3">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="text-xs font-medium text-foreground">移除「{project.name}」</div>
-                <p className="truncate font-mono text-xs text-muted-foreground" title={project.projectRoot}>
-                  {project.projectRoot}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busyAction !== null}
-                onClick={onRemoveProject}
-                className="shrink-0 border-destructive/35 text-destructive hover:bg-destructive hover:text-destructive-foreground"
-              >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-                从工作台移除
-              </Button>
-            </div>
-          </ConfigSection>
+          {/* 5. Flat Danger Strip */}
+          {dangerStrip}
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-border bg-card py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10 lg:overflow-y-auto lg:[scrollbar-gutter:stable_both-edges]">
+      {/* Clean Sticky Save Bar (no phantom overflow-y scrollbar gutter) */}
+      <div className="shrink-0 border-t border-border bg-card py-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10">
         <div className="studio-width flex flex-wrap items-center justify-between gap-3">
           <div role="status" className="flex min-w-0 items-center gap-2 text-xs">
             <StatusDot tone={dirty ? "warning" : isRunning ? "success" : "neutral"} />
@@ -751,26 +736,40 @@ export function ConfigTab({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {dirty && onDiscard && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={onDiscard}
+              >
+                <RotateCcw className="size-3.5" aria-hidden="true" />
+                放弃更改
+              </Button>
+            )}
             {!isRunning && onSaveOnly && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                loading={busyAction === "save"}
                 disabled={busyAction !== null || status?.legacyBridge || !dirty}
                 onClick={onSaveOnly}
               >
-                <Save className="size-3.5" aria-hidden="true" />
-                {busyAction === "save" ? "保存中..." : "仅保存配置"}
+                {busyAction !== "save" && <Save className="size-3.5" aria-hidden="true" />}
+                {busyAction === "save" ? "保存中…" : "仅保存配置"}
               </Button>
             )}
             <Button
               type="submit"
               size="sm"
+              loading={busyAction === "start"}
               disabled={needsRelay || busyAction !== null || status?.legacyBridge}
               className="shrink-0"
             >
-              <Play className="size-3.5" aria-hidden="true" />
-              {busyAction === "start" ? "正在应用..." : isRunning ? "保存配置并重启" : "保存并启动服务"}
+              {busyAction !== "start" && <Play className="size-3.5" aria-hidden="true" />}
+              {busyAction === "start" ? "正在应用…" : isRunning ? "保存并重启" : "保存并启动"}
             </Button>
           </div>
         </div>
@@ -815,15 +814,15 @@ function ConfigSection({
 }) {
   return (
     <section className="studio-panel p-4 sm:p-6">
-      <header className="mb-5">
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
-          <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+      <header className="mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2.5">
+          <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight text-foreground">
             <Icon className="size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
             {title}
           </h2>
           {action}
         </div>
-        {description && <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{description}</p>}
+        {description && <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{description}</p>}
       </header>
       {children}
     </section>
@@ -832,7 +831,7 @@ function ConfigSection({
 
 function EnvPill({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 rounded-md bg-secondary/70 px-2.5 py-2 sm:flex-row sm:items-center sm:gap-2">
+    <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-secondary/50 px-3 py-2">
       {ok ? (
         <CheckCircle2 className="size-4 shrink-0 text-status-success" aria-hidden="true" />
       ) : (
@@ -841,9 +840,9 @@ function EnvPill({ ok, label, detail }: { ok: boolean; label: string; detail: st
           aria-hidden="true"
         />
       )}
-      <div className="min-w-0">
-        <div className="text-xs text-muted-foreground">{label}</div>
-        <div className="truncate text-xs font-medium" title={detail}>
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] text-muted-foreground">{label}</div>
+        <div className="truncate text-xs font-medium text-foreground" title={detail}>
           {detail}
         </div>
       </div>

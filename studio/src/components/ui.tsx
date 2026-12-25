@@ -1,21 +1,29 @@
 import * as React from "react";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, LoaderCircle, X } from "lucide-react";
 import { CopyButton } from "./CopyButton";
 import { cn } from "@/lib/utils";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "default" | "secondary" | "outline" | "ghost" | "destructive";
+  variant?: "default" | "secondary" | "outline" | "ghost" | "destructive" | "danger-outline";
   size?: "default" | "sm" | "xs" | "lg" | "icon" | "icon-sm";
+  loading?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "default", size = "default", type = "button", ...props }, ref) => {
+  ({ className, variant = "default", size = "default", loading = false, disabled, type = "button", children, ...props }, ref) => {
     const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
-      default: "bg-primary text-primary-foreground shadow-xs hover:opacity-90",
-      secondary: "border border-border bg-secondary text-secondary-foreground hover:bg-selected",
-      outline: "border border-input bg-card text-foreground shadow-xs hover:bg-secondary disabled:border-border",
-      ghost: "text-foreground hover:bg-hover",
-      destructive: "bg-destructive text-destructive-foreground shadow-xs hover:opacity-90"
+      default:
+        "bg-primary text-primary-foreground shadow-xs [@media(hover:hover)]:hover:bg-[var(--primary-hover)]",
+      secondary:
+        "border border-border bg-secondary text-secondary-foreground [@media(hover:hover)]:hover:bg-selected",
+      outline:
+        "border border-input bg-card text-foreground shadow-xs [@media(hover:hover)]:hover:bg-secondary disabled:border-border",
+      ghost:
+        "text-foreground [@media(hover:hover)]:hover:bg-hover",
+      destructive:
+        "bg-destructive text-destructive-foreground shadow-xs [@media(hover:hover)]:hover:bg-[var(--destructive-hover)]",
+      "danger-outline":
+        "border border-destructive/35 bg-card text-destructive shadow-xs [@media(hover:hover)]:hover:border-destructive/55 [@media(hover:hover)]:hover:bg-[var(--badge-danger-bg)] [@media(hover:hover)]:hover:text-[var(--badge-danger-fg)]"
     };
     const sizeClasses: Record<NonNullable<ButtonProps["size"]>, string> = {
       default: "h-10 px-4 py-2 text-sm",
@@ -23,14 +31,19 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       xs: "h-8 px-2.5 text-xs",
       lg: "h-11 px-5 text-base",
       icon: "size-10 p-0",
-      "icon-sm": "size-8 p-0"
+      "icon-sm": "size-8 p-0 touch-target"
     };
+    const isDisabled = Boolean(disabled || loading);
     return (
       <button
         ref={ref}
         type={type}
+        disabled={isDisabled}
+        aria-busy={loading || undefined}
+        data-loading={loading ? "" : undefined}
         className={cn(
-          "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-[background-color,box-shadow,opacity,transform] active:translate-y-px cursor-pointer whitespace-nowrap",
+          "inline-flex items-center justify-center gap-2 rounded-md font-medium whitespace-nowrap cursor-pointer select-none",
+          "transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:translate-y-px",
           "[&_svg]:shrink-0",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
           "disabled:pointer-events-none disabled:opacity-45",
@@ -39,7 +52,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           className
         )}
         {...props}
-      />
+      >
+        {loading && <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+        {children}
+      </button>
     );
   }
 );
@@ -129,11 +145,24 @@ const STATUS_TONE_CLASS: Record<StatusTone, string> = {
   neutral: "bg-status-neutral"
 };
 
-export function StatusDot({ tone = "neutral", className }: { tone?: StatusTone; className?: string }) {
+export function StatusDot({
+  tone = "neutral",
+  pulse = false,
+  className
+}: {
+  tone?: StatusTone;
+  pulse?: boolean;
+  className?: string;
+}) {
   return (
     <span
       aria-hidden="true"
-      className={cn("inline-block size-1.5 shrink-0 rounded-full", STATUS_TONE_CLASS[tone], className)}
+      className={cn(
+        "inline-block size-1.5 shrink-0 rounded-full",
+        STATUS_TONE_CLASS[tone],
+        pulse && "ring-[3px] ring-status-success/20",
+        className
+      )}
     />
   );
 }
@@ -146,8 +175,11 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
       ref={ref}
       className={cn(
         "flex w-full min-w-0 rounded-md border border-input bg-card px-3 py-1.5 text-sm text-foreground",
+        "transition-[background-color,border-color] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+        "[@media(hover:hover)]:hover:bg-surface-1/65",
         controlSize === "sm" ? "h-9" : "h-10",
-        "placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-foreground/35",
+        "aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
@@ -169,7 +201,10 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
         ref={ref}
         className={cn(
           "w-full min-w-0 cursor-pointer appearance-none truncate rounded-md border border-input bg-card pl-3 pr-8 text-sm text-foreground",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "transition-[background-color,border-color] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+          "[@media(hover:hover)]:hover:bg-surface-1/65",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-foreground/35",
+          "aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive",
           "disabled:cursor-not-allowed disabled:opacity-50",
           controlSize === "sm" ? "h-9" : "h-10",
           className
@@ -191,6 +226,66 @@ export function Label({ className, ...props }: React.LabelHTMLAttributes<HTMLLab
   return <label className={cn("text-sm font-medium leading-snug text-foreground", className)} {...props} />;
 }
 
+export function Switch({
+  checked,
+  onCheckedChange,
+  disabled = false,
+  id,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  className
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  id?: string;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "touch-target relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+        "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
+        checked ? "border-brand bg-brand" : "border-input bg-secondary",
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        className
+      )}
+    >
+      <input
+        id={id}
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        onChange={(event) => onCheckedChange(event.target.checked)}
+        className="peer absolute inset-0 m-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+      />
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none inline-block size-3.5 rounded-full shadow-xs transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+          checked
+            ? "translate-x-[17px] bg-brand-foreground"
+            : "translate-x-[2px] bg-foreground/75"
+        )}
+      />
+    </span>
+  );
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn("rounded-md bg-secondary/85 animate-pulse motion-reduce:animate-none", className)}
+    />
+  );
+}
+
 export type SegmentedOption<T extends string> = {
   value: T;
   label: React.ReactNode;
@@ -202,19 +297,25 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   ariaLabel,
+  scrollable = false,
   className
 }: {
   value: T;
   options: ReadonlyArray<SegmentedOption<T>>;
   onChange: (next: T) => void;
   ariaLabel: string;
+  scrollable?: boolean;
   className?: string;
 }) {
   return (
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn("inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-secondary p-1", className)}
+      className={cn(
+        "inline-flex max-w-full items-center gap-1 rounded-xl border border-border/60 bg-secondary p-1",
+        scrollable ? "flex-nowrap segmented-scroll" : "flex-wrap",
+        className
+      )}
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -226,11 +327,12 @@ export function SegmentedControl<T extends string>({
             title={option.title}
             onClick={() => onChange(option.value)}
             className={cn(
-              "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors",
+              "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium",
+              "transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
                 ? "bg-surface-elevated text-foreground shadow-xs ring-1 ring-border"
-                : "text-muted-foreground hover:text-foreground"
+                : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground"
             )}
           >
             {option.label}
@@ -251,7 +353,7 @@ export function Alert({
     <div
       style={{ ...toneTokenStyle(variant), ...style }}
       className={cn(
-        "rounded-md border px-3.5 py-2.5 text-xs leading-relaxed",
+        "rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed",
         variant === "default" && "border-border bg-secondary/60 text-foreground",
         className
       )}
@@ -308,8 +410,8 @@ export function CodeBlock({
 
   return (
     <div className="code-surface overflow-hidden rounded-xl border">
-      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-code-border bg-code-header pl-3 pr-1">
-        <span className="min-w-0 py-1 text-xs font-medium text-code-muted [overflow-wrap:anywhere]" title={title}>
+      <div className="flex min-h-9 items-center justify-between gap-2 border-b border-code-border bg-code-header pl-3.5 pr-1.5">
+        <span className="min-w-0 truncate py-1.5 text-xs font-medium text-code-muted" title={title}>
           {title}
         </span>
         <CopyButton
@@ -317,7 +419,7 @@ export function CodeBlock({
           disabled={copyDisabled}
           label="复制"
           size="xs"
-          className="shrink-0 [&_button]:border-transparent [&_button]:bg-transparent [&_button]:text-code-muted [&_button]:shadow-none [&_button]:hover:bg-hover [&_button]:hover:text-code-foreground"
+          className="shrink-0 [&_button]:border-transparent [&_button]:bg-transparent [&_button]:text-code-muted [&_button]:shadow-none [@media(hover:hover)]:[&_button]:hover:bg-hover [@media(hover:hover)]:[&_button]:hover:text-code-foreground"
         />
       </div>
       <div className="relative">
@@ -345,7 +447,7 @@ export function CodeBlock({
           onClick={() => setExpanded((prev) => !prev)}
           className={cn(
             "flex h-7 w-full cursor-pointer items-center justify-center gap-1 border-t border-code-border text-xs font-medium text-code-muted transition-colors",
-            "hover:bg-hover hover:text-code-foreground",
+            "[@media(hover:hover)]:hover:bg-hover [@media(hover:hover)]:hover:text-code-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           )}
         >

@@ -85,7 +85,9 @@ export function RelayOAuthPanel({
     setOauthError(null);
     setOauthNotice(null);
     onOAuthStatusChange(null);
-    return () => { projectGenRef.current += 1; };
+    return () => {
+      projectGenRef.current += 1;
+    };
   }, [projectId, effectiveRelayBaseUrl, effectiveConnectorId, relayUrlApproved, relayProxyUrl, onOAuthStatusChange]);
 
   const parsedRedirects = React.useMemo(() => parseStaticRedirectUris(redirectUrisText), [redirectUrisText]);
@@ -154,9 +156,7 @@ export function RelayOAuthPanel({
     );
     if (res) {
       onOAuthStatusChange(res.oauthStatus);
-      setOauthNotice(
-        `已更新授权记录，共 ${res.oauthStatus.grants.length} 项。`
-      );
+      setOauthNotice(`已更新授权记录，共 ${res.oauthStatus.grants.length} 项。`);
     }
   }
 
@@ -243,19 +243,20 @@ export function RelayOAuthPanel({
       })
     );
     if (res) {
-      setOauthNotice(grantId ? `已撤销该项授权。` : "已立即撤销该项目全部 OAuth 授权会话。");
+      setOauthNotice(grantId ? "已撤销该项授权。" : "已立即撤销该项目全部 OAuth 授权会话。");
       await refreshStatusSilently(token, gen);
     }
   }
 
-  const confirmDelete = () => setConfirmation({
-    label: "删除静态客户端",
-    detail: "该客户端的密钥和全部授权将失效。其他客户端不受影响。",
-    run: handleDeleteStaticClient
-  });
+  const confirmDelete = () =>
+    setConfirmation({
+      label: "删除静态客户端",
+      detail: "该客户端的密钥和全部授权将失效。其他客户端不受影响。",
+      run: handleDeleteStaticClient
+    });
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4 rounded-xl border border-border bg-card p-4">
       <ModalDialog
         open={Boolean(confirmation)}
         onClose={() => setConfirmation(null)}
@@ -264,19 +265,27 @@ export function RelayOAuthPanel({
         maxWidthClass="max-w-md"
         footer={
           <>
-            <Button variant="outline" onClick={() => setConfirmation(null)}>取消</Button>
-            <Button variant="destructive" onClick={() => {
-              setConfirmation(null);
-              void confirmation?.run();
-            }}>确认{confirmation?.label}</Button>
+            <Button variant="outline" onClick={() => setConfirmation(null)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setConfirmation(null);
+                void confirmation?.run();
+              }}
+            >
+              确认{confirmation?.label}
+            </Button>
           </>
         }
       >
         <p className="text-sm">{confirmation?.detail}</p>
       </ModalDialog>
-      <div className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+
+      <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
         <div>
-          管理请求目标源（仅来自「模式配置」已确认地址）：
+          目标源（来自「模式配置」已确认地址）：
           <code className="ml-1 font-mono text-foreground">{effectiveRelayBaseUrl || "未配置或格式无效"}</code>
           {effectiveConnectorId && (
             <span className="ml-2">
@@ -284,23 +293,24 @@ export function RelayOAuthPanel({
             </span>
           )}
         </div>
-        <div className="mt-1">
-          「已授权」仅代表客户端持有此项目的 OAuth 授权会话，不代表客户端当前已建立连接；请勿将{" "}
+        <p>
+          「已授权」仅代表客户端持有此项目的 OAuth 授权会话，不代表当前已建立连接；切勿将{" "}
           <code className="font-mono text-foreground">RELAY_ADMIN_TOKEN</code> 或{" "}
           <code className="font-mono text-foreground">RELAY_ADMIN_PASSWORD</code> 填入任何 MCP 客户端。
-        </div>
+        </p>
       </div>
 
       {hasRelayOriginMismatch && (
         <Alert variant="warning">
-          当前项目状态文件记录的 Relay 地址（<code className="font-mono">{statusRelayBaseUrl}</code>）与「模式配置」中已确认的 Worker 源不一致。管理凭证仅会发送至你在「模式配置」显式确认的源，不会自动信任项目目录状态文件。
+          当前项目状态文件记录的 Relay 地址（<code className="font-mono">{statusRelayBaseUrl}</code>
+          ）与「模式配置」中已确认的 Worker 源不一致。管理凭证仅会发送至你在「模式配置」显式确认的源。
         </Alert>
       )}
 
-      {/* Admin token & primary real OAuth status query */}
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-[220px] flex-1 space-y-1.5">
-          <Label htmlFor={`oauth-admin-token-${projectId}`}>RELAY_ADMIN_TOKEN（仅在此面板使用，不保存）</Label>
+      {/* Admin token & primary real OAuth status query — matched h-10 heights */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Label htmlFor={`oauth-admin-token-${projectId}`}>RELAY_ADMIN_TOKEN（仅本次请求使用，不保存）</Label>
           <Input
             id={`oauth-admin-token-${projectId}`}
             type="password"
@@ -312,13 +322,15 @@ export function RelayOAuthPanel({
         </div>
         <Button
           type="button"
-          size="sm"
+          size="default"
           variant="outline"
+          loading={oauthBusy === "status"}
           disabled={oauthBusy !== null}
           onClick={() => void handleFetchOAuthStatus()}
+          className="shrink-0"
         >
-          <RefreshCw className={cn("size-3.5", oauthBusy === "status" && "animate-spin")} aria-hidden="true" />
-          {oauthBusy === "status" ? "查询中..." : "查询授权状态"}
+          {oauthBusy !== "status" && <RefreshCw className="size-3.5" aria-hidden="true" />}
+          {oauthBusy === "status" ? "查询中…" : "查询授权状态"}
         </Button>
       </div>
 
@@ -333,8 +345,8 @@ export function RelayOAuthPanel({
         </Alert>
       )}
 
-      {/* Real OAuth Grants & Revocation Card */}
-      <div className="space-y-2.5 rounded-md border border-border bg-card p-3.5 text-xs">
+      {/* Real OAuth Grants & Revocation (flat hairline section, zero nested cards) */}
+      <div className="space-y-2.5 border-t border-border pt-3.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-foreground">OAuth 授权记录</span>
@@ -350,27 +362,31 @@ export function RelayOAuthPanel({
             <Button
               type="button"
               size="xs"
-              variant="outline"
+              variant="danger-outline"
+              loading={oauthBusy === "revoke"}
               disabled={oauthBusy !== null}
-              onClick={() => setConfirmation({
-                label: "撤销全部授权",
-                detail: "此项目的所有客户端都将失去访问权限，需要分别重新授权。",
-                run: () => handleRevokeGrant()
-              })}
+              onClick={() =>
+                setConfirmation({
+                  label: "撤销全部授权",
+                  detail: "此项目的所有客户端都将失去访问权限，需要分别重新授权。",
+                  run: () => handleRevokeGrant()
+                })
+              }
             >
-              <ShieldAlert className="size-3" aria-hidden="true" />
-              {oauthBusy === "revoke" ? "撤销中..." : "全部撤销"}
+              {oauthBusy !== "revoke" && <ShieldAlert className="size-3" aria-hidden="true" />}
+              {oauthBusy === "revoke" ? "撤销中…" : "全部撤销"}
             </Button>
           )}
         </div>
 
         {!oauthStatus ? (
-          <p className="text-muted-foreground leading-relaxed">
-            输入 <code className="font-mono">RELAY_ADMIN_TOKEN</code> 并点击「查询授权状态」，即可向你自己的 Worker 读取真实授权记录、静态客户端状态并执行即时撤销。
+          <p className="leading-relaxed text-muted-foreground">
+            输入 <code className="font-mono">RELAY_ADMIN_TOKEN</code> 并点击「查询授权状态」，即可向你自己的 Worker
+            读取真实授权记录、静态客户端状态并执行即时撤销。
           </p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-secondary/40 px-2.5 py-1.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/45 px-3 py-2 text-xs">
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <span className="text-muted-foreground">静态 OAuth Client：</span>
                 {oauthStatus.staticClient ? (
@@ -388,12 +404,13 @@ export function RelayOAuthPanel({
                 <Button
                   type="button"
                   size="xs"
-                  variant="outline"
+                  variant="danger-outline"
+                  loading={oauthBusy === "delete"}
                   disabled={oauthBusy !== null}
                   onClick={confirmDelete}
                 >
-                  <Trash2 className="size-3" aria-hidden="true" />
-                  {oauthBusy === "delete" ? "删除中..." : "删除静态 Client"}
+                  {oauthBusy !== "delete" && <Trash2 className="size-3" aria-hidden="true" />}
+                  {oauthBusy === "delete" ? "删除中…" : "删除静态 Client"}
                 </Button>
               )}
             </div>
@@ -403,12 +420,9 @@ export function RelayOAuthPanel({
                 当前没有活跃的 OAuth 授权会话。请先在客户端完成 OAuth 登录授权，再点击「查询授权状态」核对。
               </p>
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="divide-y divide-border rounded-lg border border-border bg-secondary/15">
                 {oauthStatus.grants.map((grant) => (
-                  <li
-                    key={grant.grantId}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-secondary/30 px-2.5 py-2"
-                  >
+                  <li key={grant.grantId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate font-medium text-foreground">
@@ -419,14 +433,15 @@ export function RelayOAuthPanel({
                       <div className="truncate font-mono text-xs text-muted-foreground">
                         client: {grant.clientId} · scope: {grant.scope}
                       </div>
-                      <div className="font-mono text-xs text-muted-foreground">
-                        最近使用：{new Date(grant.lastUsedAt).toLocaleString()} · 过期：{new Date(grant.expiresAt).toLocaleString()}
+                      <div className="font-mono text-xs tabular-nums text-muted-foreground">
+                        最近使用：{new Date(grant.lastUsedAt).toLocaleString()} · 过期：
+                        {new Date(grant.expiresAt).toLocaleString()}
                       </div>
                     </div>
                     <Button
                       type="button"
                       size="xs"
-                      variant="outline"
+                      variant="danger-outline"
                       disabled={oauthBusy !== null}
                       onClick={() => void handleRevokeGrant(grant.grantId)}
                     >
@@ -440,21 +455,22 @@ export function RelayOAuthPanel({
         )}
       </div>
 
-      {/* Admin Capability: Static OAuth Client Registration (Exact Redirect URIs for Other Clients / Manual Gemini) */}
+      {/* Admin Capability: Static OAuth Client Registration (flat divider disclosure) */}
       <details
         open={staticSectionOpen}
         onToggle={(e) => onStaticSectionOpenChange((e.currentTarget as HTMLDetailsElement).open)}
-        className="studio-disclosure rounded-md border border-border"
+        className="studio-disclosure border-t border-border pt-3"
       >
-        <summary className="flex select-none items-center gap-2 rounded-md px-3.5 py-2.5 text-xs font-medium hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <ChevronDown className="disclosure-chevron size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <KeyRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <summary className="flex select-none items-center gap-2 rounded py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronDown className="disclosure-chevron size-4 shrink-0" aria-hidden="true" />
+          <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
           <span>手动注册 OAuth 客户端（高级）</span>
         </summary>
 
-        <div className="space-y-3 border-t border-border p-3.5">
+        <div className="mt-3 space-y-3">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Gemini、ChatGPT、Claude 和 Devin 可自动注册。手动接入时，填写客户端提供的精确 HTTPS 回调地址，最多 {MAX_STATIC_REDIRECT_URIS} 条。留空时仅支持 Google 默认回调。每个项目保留一个静态客户端，重新生成会撤销旧静态客户端的授权。
+            Gemini、ChatGPT、Claude 和 Devin 可自动注册。手动接入时，填写客户端提供的精确 HTTPS 回调地址，最多{" "}
+            {MAX_STATIC_REDIRECT_URIS} 条。留空时仅支持 Google 默认回调。每个项目保留一个静态客户端，重新生成会撤销旧授权。
           </p>
 
           <div className="space-y-2.5">
@@ -470,7 +486,7 @@ export function RelayOAuthPanel({
 
             <div className="space-y-1.5">
               <Label htmlFor={`static-redirect-uris-${projectId}`}>
-                精确回调 URI（其他客户端必填，每行一个 https://...，留空则仅用于 Google 回调模式）
+                精确回调 URI（每行一个 https://…，留空则仅用于 Google 回调模式）
               </Label>
               <textarea
                 ref={redirectUrisRef}
@@ -485,7 +501,7 @@ export function RelayOAuthPanel({
                   if (oauthError) setOauthError(null);
                 }}
                 placeholder={"https://client.example/oauth/callback\n（最多 16 条精确 HTTPS 地址，不支持通配符 *）"}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full resize-y rounded-md border border-input bg-card px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {parsedRedirects.uris.length > 0
@@ -508,16 +524,18 @@ export function RelayOAuthPanel({
                 onChange={(e) => setAllowVertexRedirect(e.target.checked)}
               />
               <span>
-                同时允许 Vertex AI Search 回调（<code className="font-mono">vertexaisearch.cloud.google.com/oauth-redirect</code>
+                同时允许 Vertex AI Search 回调（
+                <code className="font-mono">vertexaisearch.cloud.google.com/oauth-redirect</code>
                 {hasExplicitRedirects ? "；填写精确回调 URI 时此项不适用" : "，仅 Google 回调模式适用"}）
               </span>
             </label>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
+                loading={oauthBusy === "create"}
                 disabled={oauthBusy !== null}
                 onClick={() => {
                   if (!validateStaticClientInputs()) return;
@@ -531,18 +549,19 @@ export function RelayOAuthPanel({
                   });
                 }}
               >
-                <KeyRound className="size-3.5" aria-hidden="true" />
-                {oauthBusy === "create" ? "生成中..." : "生成静态 OAuth Client"}
+                {oauthBusy !== "create" && <KeyRound className="size-3.5" aria-hidden="true" />}
+                {oauthBusy === "create" ? "生成中…" : "生成静态 OAuth Client"}
               </Button>
               {oauthStatus?.staticClient && (
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="danger-outline"
+                  loading={oauthBusy === "delete"}
                   disabled={oauthBusy !== null}
                   onClick={confirmDelete}
                 >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  {oauthBusy !== "delete" && <Trash2 className="size-3.5" aria-hidden="true" />}
                   删除当前静态 Client
                 </Button>
               )}
@@ -550,10 +569,10 @@ export function RelayOAuthPanel({
           </div>
 
           {createdStaticClient && (
-            <div className="space-y-2.5 rounded-md border border-border bg-secondary/40 p-3">
+            <div className="space-y-2.5 border-t border-border pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-medium text-foreground">
-                  已生成静态 OAuth 凭证（Secret 默认隐藏，仅本次内存保留，关闭或刷新后无法再找回）
+                  已生成静态 OAuth 凭证（仅本次内存保留，刷新后无法再找回）
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -587,7 +606,9 @@ export function RelayOAuthPanel({
               </div>
               <CodeBlock title="OAuth Client ID" code={createdStaticClient.clientId} />
               <CodeBlock
-                title={revealStaticSecret ? "OAuth Client Secret（一次性明文 · 切勿外泄）" : "OAuth Client Secret（已脱敏保护）"}
+                title={
+                  revealStaticSecret ? "OAuth Client Secret（一次性明文）" : "OAuth Client Secret（已脱敏保护）"
+                }
                 code={revealStaticSecret ? createdStaticClient.clientSecret : MASKED_SECRET_PREVIEW}
                 copyDisabled={!revealStaticSecret}
               />

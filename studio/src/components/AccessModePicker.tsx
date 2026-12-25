@@ -39,12 +39,12 @@ function ChoiceCard({
   return (
     <label
       className={cn(
-        "relative grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-3 gap-y-1 rounded-xl border bg-card p-3.5 transition-[border-color,box-shadow,background-color]",
+        "relative grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-3 gap-y-1 rounded-xl border p-3.5 transition-[border-color,box-shadow,background-color] duration-150",
         "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background",
         family && "@min-[610px]:grid-cols-[minmax(0,1fr)_auto] @min-[610px]:p-4",
         selected
-          ? "border-brand shadow-[inset_0_0_0_0.5px_var(--brand)]"
-          : "border-input/70 hover:border-foreground/50 hover:bg-hover"
+          ? "border-brand bg-brand-soft/45 shadow-[inset_0_0_0_0.5px_var(--brand)]"
+          : "border-border bg-card [@media(hover:hover)]:hover:border-foreground/35 [@media(hover:hover)]:hover:bg-hover"
       )}
     >
       <input type="radio" name={name} value={id} checked={selected} onChange={onSelect} className="sr-only" />
@@ -56,34 +56,45 @@ function ChoiceCard({
       >
         <span
           className={cn(
-            "grid size-8 place-items-center rounded-md",
-            selected ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"
+            "grid size-8 shrink-0 place-items-center rounded-lg border transition-colors duration-150",
+            selected
+              ? "border-brand-border bg-brand-soft text-brand"
+              : "border-transparent bg-secondary text-secondary-foreground"
           )}
         >
-          <Icon className="size-[18px]" aria-hidden="true" />
+          <Icon className="size-[17px]" aria-hidden="true" />
         </span>
         {family && (
-          <span className="hidden text-xs font-medium text-muted-foreground @min-[610px]:inline">{family}</span>
+          <span
+            className={cn(
+              "hidden font-mono text-xs font-medium @min-[610px]:inline",
+              selected ? "text-brand" : "text-muted-foreground"
+            )}
+          >
+            {family}
+          </span>
         )}
       </span>
       <span
         aria-hidden="true"
         className={cn(
-          "col-start-3 row-start-1 mt-0.5 grid size-[18px] place-items-center rounded-full border",
+          "col-start-3 row-start-1 mt-0.5 grid size-[18px] place-items-center rounded-full border transition-colors duration-150",
           family && "@min-[610px]:col-start-2 @min-[610px]:mt-1.5",
-          selected ? "border-brand bg-brand text-brand-foreground" : "border-input"
+          selected ? "border-brand bg-brand text-brand-foreground" : "border-input bg-card"
         )}
       >
         {selected && <Check className="size-3" strokeWidth={3} />}
       </span>
       <span
         className={cn(
-          "col-start-2 row-start-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold",
+          "col-start-2 row-start-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-foreground",
           family && "@min-[610px]:col-span-full @min-[610px]:row-start-2 @min-[610px]:mt-2"
         )}
       >
         {title}
-        {family && <span className="text-xs font-normal text-muted-foreground @min-[610px]:hidden">{family}</span>}
+        {family && (
+          <span className="font-mono text-xs font-normal text-muted-foreground @min-[610px]:hidden">{family}</span>
+        )}
         {badge}
       </span>
       <span
@@ -149,7 +160,11 @@ export function SafetyModePicker({
           onSelect={() => onChange(mode.id)}
           icon={icons[mode.id]}
           title={mode.title}
-          badge={<Badge variant={mode.badgeVariant} className="whitespace-normal">{mode.badge}</Badge>}
+          badge={
+            <Badge variant={mode.badgeVariant} className="whitespace-nowrap">
+              {mode.badge}
+            </Badge>
+          }
           description={mode.description}
         />
       ))}
