@@ -30,6 +30,12 @@ import {
   startStudioServer,
   type RunningStudioServer
 } from "../src/studio/studioServer.js";
+import {
+  readStudioInstanceState,
+  requestLiveStudioShutdown,
+  requestLiveStudioTicket,
+  studioInstanceStatePath
+} from "../src/studio/instanceState.js";
 import { auditHint, canCopyValue, currentExport } from "../studio/src/lib/connection.js";
 import { CLIENT_PRESETS, maskSnippetsSynchronously, presetFormPatch } from "../studio/src/lib/presets.js";
 import { privateFixture } from "./helpers.js";
@@ -1935,6 +1941,142 @@ describe("Local Setup Studio server & security boundaries", () => {
     } finally {
       await new Promise<void>((resolve) => rejectingRelay.close(() => resolve()));
     }
+  });
+
+  it("handles browser /auth navigation cleanly without weakening JSON API security or lockout", async () => {
+    const projectDir = await makeTempDir("studio-auth-browser-");
+    studio = await startStudioServer({ port: 0, defaultProjectRoot: projectDir });
+
+    // Valid browser ticket exchanges for HttpOnly cookie and redirects to /
+    const firstAuth = await fetch(studio.authUrl, {
+      redirect: "manual",
+      headers: { Accept: "text/html,application/xhtml+xml" }
+    });
+    expect(firstAuth.status).toBe(302);
+    expect(firstAuth.headers.get("location")).toBe("/");
+    const cookiePair = (firstAuth.headers.get("set-cookie") ?? "").split(";")[0];
+    expect(cookiePair).toContain("repospace_studio_session=");
+
+    // Already-authenticated browser hitting an expired/used /auth link redirects cleanly to /
+    // without issuing a new cookie or counting against the login lockout.
+    for (let i = 0; i < 6; i += 1) {
+      const alreadyAuthed = await fetch(studio.authUrl, {
+        redirect: "manual",
+        headers: { Cookie: cookiePair, Accept: "text/html" }
+      });
+      expect(alreadyAuthed.status).toBe(302);
+      expect(alreadyAuthed.headers.get("location")).toBe("/");
+      expect(alreadyAuthed.headers.get("set-cookie")).toBeNull();
+    }
+
+    // Unauthenticated browser hitting expired /auth link redirects 303 -> /?auth=expired
+    const expiredBrowser = await fetch(studio.authUrl, {
+      redirect: "manual",
+      headers: { Accept: "text/html,application/xhtml+xml" }
+    });
+    expect(expiredBrowser.status).toBe(303);
+    expect(expiredBrowser.headers.get("location")).toBe("/?auth=expired");
+    expect(expiredBrowser.headers.get("set-cookie")).toBeNull();
+
+    // Non-HTML fetch still gets exact 403 JSON; trigger remaining 4 attempts to lock
+    for (let i = 0; i < 4; i += 1) {
+      const apiRejected = await fetch(`${studio.url}/auth?ticket=wrong-${i}`, { redirect: "manual" });
+      expect(apiRejected.status).toBe(403);
+    }
+
+    // Once locked, browser navigation gets 303 -> /?auth=locked&retryAfter=... while fetch gets 429 JSON
+    const lockedBrowser = await fetch(`${studio.url}/auth?ticket=still-wrong`, {
+      redirect: "manual",
+      headers: { Accept: "text/html" }
+    });
+    expect(lockedBrowser.status).toBe(303);
+    expect(lockedBrowser.headers.get("location")).toMatch(/^\/\?auth=locked&retryAfter=\d+$/);
+    expect(lockedBrowser.headers.get("retry-after")).toBeTruthy();
+
+    const lockedApi = await fetch(`${studio.url}/auth?ticket=still-wrong`, { redirect: "manual" });
+    expect(lockedApi.status).toBe(429);
+  });
+
+  it("enforces CLI-only guards and private state lifecycle for idempotent reopen and shutdown", async () => {
+    const stateDir = await makeTempDir("studio-instance-state-");
+    let shutdownHookFired = false;
+    studio = await startStudioServer({
+      port: 0,
+      instanceStateDir: stateDir,
+      buildFingerprint: "fp-test-v1",
+      onShutdownRequested: () => {
+        shutdownHookFired = true;
+      }
+    });
+
+    const stateFile = studioInstanceStatePath(studio.port, stateDir);
+    const rawStateText = await fs.readFile(stateFile, "utf8");
+    expect(rawStateText).not.toContain(studio.bootstrapToken);
+
+    const saved = await readStudioInstanceState(studio.port, stateDir);
+    expect(saved).toMatchObject({
+      version: 1,
+      port: studio.port,
+      url: studio.url,
+      instanceId: studio.instanceId,
+      reopenSecret: studio.reopenSecret,
+      buildFingerprint: "fp-test-v1"
+    });
+
+    // Reject browser-supplied headers even when secret and instanceId are valid
+    for (const badHeaders of [
+      { Origin: studio.url },
+      { Referer: `${studio.url}/` },
+      { "Sec-Fetch-Site": "same-origin" },
+      { Cookie: "repospace_studio_session=fake" }
+    ] as Array<Record<string, string>>) {
+      const resp = await fetch(`${studio.url}/api/session/ticket`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Studio-Request": "1",
+          "X-Studio-Reopen-Secret": studio.reopenSecret!,
+          ...badHeaders
+        },
+        body: JSON.stringify({ instanceId: studio.instanceId })
+      });
+      expect(resp.status).toBe(403);
+    }
+
+    // bootstrapToken must NOT work on CLI reopen endpoint
+    const wrongSecret = await fetch(`${studio.url}/api/session/ticket`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Request": "1",
+        "X-Studio-Reopen-Secret": studio.bootstrapToken
+      },
+      body: JSON.stringify({ instanceId: studio.instanceId })
+    });
+    expect(wrongSecret.status).toBe(403);
+
+    // Valid local CLI ticket mint succeeds and returns a fresh single-use authUrl
+    const attached = await requestLiveStudioTicket(saved!, { mintTicket: true });
+    expect(attached).toMatchObject({
+      port: studio.port,
+      url: studio.url,
+      buildFingerprint: "fp-test-v1"
+    });
+    expect(attached?.authUrl).toContain("/auth?ticket=");
+    expect(attached?.authUrl).not.toBe(studio.authUrl);
+
+    const redeemed = await fetch(attached!.authUrl!, { redirect: "manual" });
+    expect(redeemed.status).toBe(302);
+    expect(redeemed.headers.get("location")).toBe("/");
+    expect((await fetch(attached!.authUrl!, { redirect: "manual" })).status).toBe(403);
+
+    // Graceful CLI shutdown triggers hook and deletes private studio-<port>.json
+    expect(await requestLiveStudioShutdown(saved!)).toBe(true);
+    await vi.waitFor(async () => {
+      expect(shutdownHookFired).toBe(true);
+      expect(await readStudioInstanceState(studio!.port, stateDir)).toBeUndefined();
+    });
+    studio = undefined;
   });
 });
 

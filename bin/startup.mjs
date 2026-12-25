@@ -84,3 +84,24 @@ export async function loadPrivateStudioEnv(envFilePath, currentEnv = process.env
   }
   return { env: applied, loadedKeys, ignoredKeys };
 }
+
+export function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "0ms";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+export function redactProxyUrl(raw) {
+  try {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) return "";
+    const normalized = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+    const url = new URL(normalized);
+    if (!["http:", "https:", "socks:", "socks4:", "socks5:"].includes(url.protocol)) {
+      return "[invalid-proxy-url]";
+    }
+    return url.username || url.password ? `${url.protocol}//***@${url.host}` : `${url.protocol}//${url.host}`;
+  } catch {
+    return "[invalid-proxy-url]";
+  }
+}

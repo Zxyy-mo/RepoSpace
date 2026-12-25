@@ -3,7 +3,6 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -62,7 +61,12 @@ import {
   defaultStudioRegistryPath,
   type StudioProjectRecord
 } from "./projectRegistry.js";
-import { isCustomServiceStateRoot } from "../utils/serviceState.js";
+import { isCustomServiceStateRoot, resolveServiceStateRoot } from "../utils/serviceState.js";
+import {
+  removeStudioInstanceState,
+  studioInstanceStateDir,
+  writeStudioInstanceState
+} from "./instanceState.js";
 import { CLIENT_PRESET_SETTINGS, isValidExactHttpsRedirectUri, MAX_STATIC_REDIRECT_URIS } from "../control/clientPresetSettings.js";
 import { canExportToExtension, isStaticBearerToken } from "../control/exportPolicy.js";
 import { secretEquals } from "../utils/secretEquals.js";
@@ -76,6 +80,7 @@ const STUDIO_COOKIE_NAME = "repospace_studio_session";
 const MAX_STUDIO_BODY_BYTES = 256 * 1024;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const STUDIO_LOGIN_TICKET_TTL_MS = 5 * 60 * 1000;
+const MAX_ACTIVE_LOGIN_TICKETS = 8;
 const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_LOCKOUT_MS = 60 * 1000;
 
@@ -88,6 +93,9 @@ export type StudioServerOptions = {
   trustedRelayBaseUrls?: string[];
   registryPath?: string;
   discoverCliProjects?: boolean;
+  instanceStateDir?: string | false;
+  buildFingerprint?: string;
+  onShutdownRequested?: () => void;
 };
 
 export type RunningStudioServer = {
@@ -95,11 +103,23 @@ export type RunningStudioServer = {
   url: string;
   authUrl: string;
   bootstrapToken: string;
+  instanceId?: string;
+  reopenSecret?: string;
+  buildFingerprint?: string;
   close(): Promise<void>;
 };
 
 const LoginSchema = z.object({
   token: z.string().min(1).max(512)
+});
+
+const StudioReopenRequestSchema = z.object({
+  instanceId: z.string().min(1).max(128),
+  mintTicket: z.boolean().optional()
+});
+
+const StudioShutdownRequestSchema = z.object({
+  instanceId: z.string().min(1).max(128)
 });
 
 const ProjectRootSchema = z.object({
@@ -244,14 +264,17 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
   const defaultProjectRoot = options.defaultProjectRoot?.trim() ? path.resolve(options.defaultProjectRoot) : undefined;
   const staticDir = path.resolve(options.staticDir ?? path.join(REPO_ROOT, "studio", "dist"));
   const bootstrapToken = options.bootstrapToken ?? randomBytes(32).toString("base64url");
-  const loginTicket = randomBytes(32).toString("base64url");
-  let ticketExpiresAt = 0;
+  const instanceId = randomBytes(16).toString("hex");
+  const reopenSecret = randomBytes(32).toString("base64url");
+  const buildFingerprint = options.buildFingerprint ?? (await readCachedBuildFingerprint());
+  const loginTickets = new Map<string, number>();
   let ephemeralTestRegistryDir: string | undefined;
   let resolvedRegistryPath = options.registryPath;
   if (!resolvedRegistryPath) {
     if (process.env.VITEST) {
       ephemeralTestRegistryDir = path.join(
-        os.tmpdir(),
+        resolveServiceStateRoot(),
+        "test-registries",
         `repospace-studio-reg-${randomBytes(8).toString("hex")}`
       );
       resolvedRegistryPath = path.join(ephemeralTestRegistryDir, "studio-projects.json");
@@ -262,18 +285,80 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
   const registry = new StudioProjectRegistry(resolvedRegistryPath);
   const discoverCliProjects = options.discoverCliProjects ?? (!process.env.VITEST && !isCustomServiceStateRoot());
   const notifications = new TaskNotifications(registry);
+  const resolvedInstanceStateDir =
+    options.instanceStateDir === false
+      ? undefined
+      : typeof options.instanceStateDir === "string"
+        ? options.instanceStateDir
+        : process.env.VITEST
+          ? undefined
+          : studioInstanceStateDir();
 
   const sessions = new Map<string, number>();
   let failedLoginCount = 0;
   let loginLockedUntil = 0;
   let boundPort = requestedPort;
+  let serverUrl = `http://127.0.0.1:${requestedPort}`;
+  let closingPromise: Promise<void> | undefined;
 
-  function attemptLogin(res: ServerResponse, validate: () => boolean, invalidStatus: number, invalidMessage: string): boolean {
+  function pruneExpiredTickets(now: number): void {
+    for (const [hash, expiresAt] of loginTickets.entries()) {
+      if (expiresAt <= now) loginTickets.delete(hash);
+    }
+  }
+
+  function mintLoginTicket(): { authUrl: string; expiresInMs: number } {
+    const now = Date.now();
+    pruneExpiredTickets(now);
+    while (loginTickets.size >= MAX_ACTIVE_LOGIN_TICKETS) {
+      const oldest = loginTickets.keys().next().value;
+      if (!oldest) break;
+      loginTickets.delete(oldest);
+    }
+    const ticket = randomBytes(32).toString("base64url");
+    loginTickets.set(sha256Hex(ticket), now + STUDIO_LOGIN_TICKET_TTL_MS);
+    return {
+      authUrl: `${serverUrl}/auth?ticket=${encodeURIComponent(ticket)}`,
+      expiresInMs: STUDIO_LOGIN_TICKET_TTL_MS
+    };
+  }
+
+  function consumeLoginTicket(providedTicket: string): boolean {
+    if (!providedTicket || providedTicket.length > 256) return false;
+    const now = Date.now();
+    pruneExpiredTickets(now);
+    const providedHash = sha256Hex(providedTicket);
+    let matchedHash: string | undefined;
+    for (const [storedHash, expiresAt] of loginTickets.entries()) {
+      if (expiresAt > now && secretEquals(storedHash, providedHash)) {
+        matchedHash = storedHash;
+      }
+    }
+    if (!matchedHash) return false;
+    loginTickets.delete(matchedHash);
+    return true;
+  }
+
+  function attemptLogin(
+    res: ServerResponse,
+    validate: () => boolean,
+    invalidStatus: number,
+    invalidMessage: string,
+    htmlRedirect?: boolean
+  ): boolean {
     const now = Date.now();
     if (loginLockedUntil > now) {
       const retryAfterSeconds = Math.ceil((loginLockedUntil - now) / 1000);
       res.setHeader("Retry-After", String(retryAfterSeconds));
-      sendJson(res, 429, { error: `Too many failed attempts. Retry in ${retryAfterSeconds}s.` });
+      if (htmlRedirect) {
+        res.writeHead(303, {
+          Location: `/?auth=locked&retryAfter=${retryAfterSeconds}`,
+          "Cache-Control": "no-store"
+        });
+        res.end();
+      } else {
+        sendJson(res, 429, { error: `Too many failed attempts. Retry in ${retryAfterSeconds}s.` });
+      }
       return false;
     }
     if (loginLockedUntil) {
@@ -284,12 +369,22 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       if (++failedLoginCount >= LOGIN_FAILURE_LIMIT) {
         loginLockedUntil = now + LOGIN_LOCKOUT_MS;
       }
-      sendJson(res, invalidStatus, { error: invalidMessage });
+      if (htmlRedirect) {
+        res.writeHead(303, {
+          Location: "/?auth=expired",
+          "Cache-Control": "no-store"
+        });
+        res.end();
+      } else {
+        sendJson(res, invalidStatus, { error: invalidMessage });
+      }
       return false;
     }
     failedLoginCount = 0;
     return true;
   }
+
+  let closeServer!: () => Promise<void>;
 
   const httpServer = http.createServer(async (req, res) => {
     try {
@@ -306,14 +401,23 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       if (pathname === "/auth" && method === "GET") {
         res.setHeader("Cache-Control", "no-store");
         const providedTicket = parsedUrl.searchParams.get("ticket") ?? "";
+        if (hasValidSessionCookie(req, sessions)) {
+          if (providedTicket) consumeLoginTicket(providedTicket);
+          res.writeHead(302, {
+            Location: "/",
+            "Cache-Control": "no-store"
+          });
+          res.end();
+          return;
+        }
         const accepted = attemptLogin(
           res,
-          () => ticketExpiresAt > Date.now() && secretEquals(providedTicket, loginTicket),
+          () => consumeLoginTicket(providedTicket),
           403,
-          "Studio sign-in link is invalid or expired. Sign in with your local access token."
+          "Studio sign-in link is invalid or expired. Sign in with your local access token.",
+          wantsHtmlNavigation(req)
         );
         if (!accepted) return;
-        ticketExpiresAt = 0;
         const sessionCookieValue = createSession(sessions);
         res.writeHead(302, {
           Location: "/",
@@ -332,6 +436,10 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
           pathname,
           parsedUrl,
           boundPort,
+          serverUrl,
+          instanceId,
+          reopenSecret,
+          buildFingerprint,
           defaultProjectRoot,
           bootstrapToken,
           runtimeEntry: options.runtimeEntry,
@@ -340,7 +448,13 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
           discoverCliProjects,
           notifications,
           sessions,
-          attemptLogin
+          attemptLogin,
+          mintLoginTicket,
+          requestShutdown: () => {
+            void closeServer().finally(() => {
+              options.onShutdownRequested?.();
+            });
+          }
         });
         return;
       }
@@ -377,30 +491,64 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
     throw new Error("Studio HTTP server did not expose a TCP port");
   }
   boundPort = address.port;
+  serverUrl = `http://127.0.0.1:${boundPort}`;
   await notifications.start();
 
-  const url = `http://127.0.0.1:${boundPort}`;
-  ticketExpiresAt = Date.now() + STUDIO_LOGIN_TICKET_TTL_MS;
-  const authUrl = `${url}/auth?ticket=${encodeURIComponent(loginTicket)}`;
-
-  return {
-    port: boundPort,
-    url,
-    authUrl,
-    bootstrapToken,
-    close: async () => {
+  closeServer = async (): Promise<void> => {
+    if (closingPromise) return closingPromise;
+    closingPromise = (async () => {
       sessions.clear();
+      loginTickets.clear();
+      if (resolvedInstanceStateDir) {
+        await removeStudioInstanceState(boundPort, instanceId, resolvedInstanceStateDir).catch(() => undefined);
+      }
       await notifications.stop();
+      httpServer.closeIdleConnections?.();
       await new Promise<void>((resolve, reject) => {
         httpServer.close((error) => {
-          if (error) reject(error);
+          if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);
           else resolve();
         });
       });
       if (ephemeralTestRegistryDir) {
         await fs.rm(ephemeralTestRegistryDir, { recursive: true, force: true }).catch(() => undefined);
       }
+    })();
+    return closingPromise;
+  };
+
+  if (resolvedInstanceStateDir) {
+    try {
+      await writeStudioInstanceState(
+        {
+          version: 1,
+          instanceId,
+          pid: process.pid,
+          port: boundPort,
+          url: serverUrl,
+          reopenSecret,
+          startedAt: new Date().toISOString(),
+          packageVersion: REPOSPACE_VERSION,
+          ...(buildFingerprint ? { buildFingerprint } : {})
+        },
+        resolvedInstanceStateDir
+      );
+    } catch {
+      // Non-fatal: Studio still operates on loopback even if private state cannot be written.
     }
+  }
+
+  const { authUrl } = mintLoginTicket();
+
+  return {
+    port: boundPort,
+    url: serverUrl,
+    authUrl,
+    bootstrapToken,
+    instanceId,
+    reopenSecret,
+    ...(buildFingerprint ? { buildFingerprint } : {}),
+    close: closeServer
   };
 }
 
@@ -435,6 +583,10 @@ async function handleApiRequest(context: {
   pathname: string;
   parsedUrl: URL;
   boundPort: number;
+  serverUrl: string;
+  instanceId: string;
+  reopenSecret: string;
+  buildFingerprint?: string;
   defaultProjectRoot?: string;
   bootstrapToken: string;
   runtimeEntry?: string;
@@ -443,7 +595,15 @@ async function handleApiRequest(context: {
   discoverCliProjects: boolean;
   notifications: TaskNotifications;
   sessions: Map<string, number>;
-  attemptLogin: (res: ServerResponse, validate: () => boolean, invalidStatus: number, invalidMessage: string) => boolean;
+  attemptLogin: (
+    res: ServerResponse,
+    validate: () => boolean,
+    invalidStatus: number,
+    invalidMessage: string,
+    htmlRedirect?: boolean
+  ) => boolean;
+  mintLoginTicket: () => { authUrl: string; expiresInMs: number };
+  requestShutdown: () => void;
 }): Promise<void> {
   const {
     req,
@@ -452,6 +612,10 @@ async function handleApiRequest(context: {
     pathname,
     parsedUrl,
     boundPort,
+    serverUrl,
+    instanceId,
+    reopenSecret,
+    buildFingerprint,
     defaultProjectRoot,
     bootstrapToken,
     runtimeEntry,
@@ -513,6 +677,72 @@ async function handleApiRequest(context: {
     }
     res.setHeader("Set-Cookie", buildClearSessionCookie());
     sendJson(res, 200, { authenticated: false });
+    return;
+  }
+
+  if (pathname === "/api/session/ticket" && method === "POST") {
+    if (hasBrowserRequestHeaders(req)) {
+      sendJson(res, 403, { error: "Local CLI control endpoint rejects browser requests." });
+      return;
+    }
+    const body = StudioReopenRequestSchema.safeParse(await readJsonRequestBody(req, MAX_STUDIO_BODY_BYTES, {}));
+    const secretHeader = req.headers["x-studio-reopen-secret"];
+    const providedSecret = Array.isArray(secretHeader) ? secretHeader[0] : secretHeader;
+    const accepted = context.attemptLogin(
+      res,
+      () =>
+        body.success &&
+        typeof providedSecret === "string" &&
+        providedSecret.length > 0 &&
+        secretEquals(providedSecret, reopenSecret) &&
+        secretEquals(body.data.instanceId, instanceId),
+      403,
+      "Invalid Studio reopen credentials."
+    );
+    if (!accepted) return;
+    const ticketInfo = body.success && body.data.mintTicket === false ? undefined : context.mintLoginTicket();
+    sendJson(res, 200, {
+      ok: true,
+      instanceId,
+      pid: process.pid,
+      port: boundPort,
+      url: serverUrl,
+      version: REPOSPACE_VERSION,
+      ...(buildFingerprint ? { buildFingerprint } : {}),
+      ...(ticketInfo ? { authUrl: ticketInfo.authUrl, expiresInMs: ticketInfo.expiresInMs } : {})
+    });
+    return;
+  }
+
+  if (pathname === "/api/studio/shutdown" && method === "POST") {
+    if (hasBrowserRequestHeaders(req)) {
+      sendJson(res, 403, { error: "Local CLI control endpoint rejects browser requests." });
+      return;
+    }
+    const body = StudioShutdownRequestSchema.safeParse(await readJsonRequestBody(req, MAX_STUDIO_BODY_BYTES, {}));
+    const secretHeader = req.headers["x-studio-reopen-secret"];
+    const providedSecret = Array.isArray(secretHeader) ? secretHeader[0] : secretHeader;
+    const accepted = context.attemptLogin(
+      res,
+      () =>
+        body.success &&
+        typeof providedSecret === "string" &&
+        providedSecret.length > 0 &&
+        secretEquals(providedSecret, reopenSecret) &&
+        secretEquals(body.data.instanceId, instanceId),
+      403,
+      "Invalid Studio reopen credentials."
+    );
+    if (!accepted) return;
+    res.once("finish", () => {
+      setImmediate(() => context.requestShutdown());
+    });
+    sendJson(res, 202, {
+      ok: true,
+      stopping: true,
+      pid: process.pid,
+      port: boundPort
+    });
     return;
   }
 
@@ -1525,17 +1755,59 @@ function validateCsrfGuards(req: IncomingMessage, boundPort: number): boolean {
   return originValue === `http://127.0.0.1:${boundPort}` || originValue === `http://localhost:${boundPort}`;
 }
 
-function isAuthorized(req: IncomingMessage, sessions: Map<string, number>, bootstrapToken: string): boolean {
+function hasBrowserRequestHeaders(req: IncomingMessage): boolean {
+  return (
+    req.headers.origin !== undefined ||
+    req.headers.referer !== undefined ||
+    req.headers["sec-fetch-site"] !== undefined ||
+    req.headers["sec-fetch-mode"] !== undefined ||
+    req.headers["sec-fetch-dest"] !== undefined ||
+    req.headers.cookie !== undefined
+  );
+}
+
+function wantsHtmlNavigation(req: IncomingMessage): boolean {
+  const acceptHeader = req.headers.accept;
+  const accept = (Array.isArray(acceptHeader) ? acceptHeader.join(",") : acceptHeader ?? "").toLowerCase();
+  return accept.includes("text/html");
+}
+
+function hasValidSessionCookie(req: IncomingMessage, sessions: Map<string, number>): boolean {
   const cookieToken = readCookie(req, STUDIO_COOKIE_NAME);
-  if (cookieToken) {
-    const hash = sha256Hex(cookieToken);
-    const expiresAt = sessions.get(hash);
-    if (expiresAt && expiresAt > Date.now()) {
-      return true;
+  if (!cookieToken) return false;
+  const hash = sha256Hex(cookieToken);
+  const expiresAt = sessions.get(hash);
+  if (expiresAt && expiresAt > Date.now()) {
+    return true;
+  }
+  if (expiresAt) {
+    sessions.delete(hash);
+  }
+  return false;
+}
+
+async function readCachedBuildFingerprint(): Promise<string | undefined> {
+  const parts: string[] = [];
+  for (const stampPath of [
+    path.join(REPO_ROOT, "node_modules", ".cache", "repospace", "build-stamp.json"),
+    path.join(REPO_ROOT, "studio", "node_modules", ".cache", "repospace", "build-stamp.json")
+  ]) {
+    try {
+      const raw = JSON.parse(await fs.readFile(stampPath, "utf8")) as { inputFingerprint?: unknown };
+      if (typeof raw.inputFingerprint === "string" && raw.inputFingerprint.length > 0) {
+        parts.push(raw.inputFingerprint);
+      }
+    } catch {
+      // Optional cache file created by source-checkout launcher.
     }
-    if (expiresAt) {
-      sessions.delete(hash);
-    }
+  }
+  if (parts.length === 0) return undefined;
+  return sha256Hex(parts.join("|")).slice(0, 16);
+}
+
+function isAuthorized(req: IncomingMessage, sessions: Map<string, number>, bootstrapToken: string): boolean {
+  if (hasValidSessionCookie(req, sessions)) {
+    return true;
   }
   const authorization = req.headers.authorization;
   const headerValue = Array.isArray(authorization) ? authorization[0] : authorization;

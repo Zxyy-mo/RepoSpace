@@ -1,12 +1,19 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as safeFile from "../src/utils/safeFile.js";
+import { readStudioInstanceState } from "../src/studio/instanceState.js";
+import { startStudioServer } from "../src/studio/studioServer.js";
 import {
   REPO_ROOT,
+  checkDependencies,
+  checkStudioAssets,
+  computeBuildFingerprint,
+  diagnoseStartupError,
   isSupportedNodeVersion,
   loadPrivateStudioEnv,
   needsBuild,
@@ -73,9 +80,14 @@ describe("one-click Studio launcher (scripts/start_studio.mjs)", () => {
       noBuild: false,
       install: false,
       checkOnly: false,
+      verbose: false,
       envFile: "/tmp/studio.env",
       forwardedArgs: ["--port", "8768", "--no-open", "--project-root=" + path.resolve("/workspace/demo")]
     });
+
+    const verboseAndControl = parseStartupArgs(["--verbose", "--restart", "--stop", "--new-instance"]);
+    expect(verboseAndControl.verbose).toBe(true);
+    expect(verboseAndControl.forwardedArgs).toEqual(["--restart", "--stop", "--new-instance"]);
 
     expect(() => parseStartupArgs(["--rebuild", "--no-build"])).toThrow(/cannot be used together/);
     expect(() => parseStartupArgs(["--env-file"])).toThrow(/requires a file path/);
@@ -240,4 +252,189 @@ describe("one-click Studio launcher (scripts/start_studio.mjs)", () => {
       expect(invocation.prefixArgs[0]).toMatch(/npm-cli\.js$/i);
     }
   });
+
+  it("detects missing scoped deps, version mismatches, and lockfile drift accurately", async () => {
+    const dir = await tempFixture("start-studio-deps-");
+    const writeJson = async (rel: string, data: unknown) => {
+      const target = path.join(dir, rel);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, JSON.stringify(data, null, 2));
+    };
+
+    await writeJson("package.json", {
+      name: "fixture",
+      dependencies: {
+        koffi: "3.4.1",
+        "@fontsource-variable/inter": "5.3.2"
+      },
+      devDependencies: {
+        vite: "8.4.1"
+      }
+    });
+    await writeJson("package-lock.json", {
+      lockfileVersion: 3,
+      packages: {
+        "": { dependencies: { koffi: "3.4.1", "@fontsource-variable/inter": "5.3.2" }, devDependencies: { vite: "8.4.1" } },
+        "node_modules/koffi": { version: "3.4.1", integrity: "sha512-koffi" },
+        "node_modules/@fontsource-variable/inter": { version: "5.3.2", integrity: "sha512-inter" },
+        "node_modules/vite": { version: "8.4.1", integrity: "sha512-vite" },
+        "node_modules/transitive-dep": { version: "1.0.0", integrity: "sha512-trans" },
+        "node_modules/other-os-opt": { version: "2.0.0", optional: true, os: ["darwin"] }
+      }
+    });
+
+    // Missing node_modules entirely
+    expect(checkDependencies(dir)).toMatchObject({ ok: false, kind: "missing" });
+
+    // Only vite installed -> catches missing scoped package and koffi
+    await writeJson("node_modules/vite/package.json", { name: "vite", version: "8.4.1" });
+    const missingDirect = checkDependencies(dir);
+    expect(missingDirect.ok).toBe(false);
+    expect(missingDirect.reason).toContain("@fontsource-variable/inter");
+
+    // Stale koffi version (3.4.0 != 3.4.1)
+    await writeJson("node_modules/@fontsource-variable/inter/package.json", { name: "@fontsource-variable/inter", version: "5.3.2" });
+    await writeJson("node_modules/koffi/package.json", { name: "koffi", version: "3.4.0" });
+    const versionDrift = checkDependencies(dir);
+    expect(versionDrift).toMatchObject({ ok: false, kind: "outdated" });
+    expect(versionDrift.reason).toContain("koffi (3.4.0 != 3.4.1)");
+
+    // Fix koffi version, still missing hidden .package-lock.json
+    await writeJson("node_modules/koffi/package.json", { name: "koffi", version: "3.4.1" });
+    expect(checkDependencies(dir)).toMatchObject({ ok: false, kind: "outdated" });
+
+    // Hidden lockfile missing required transitive dep
+    await writeJson("node_modules/.package-lock.json", {
+      lockfileVersion: 3,
+      packages: {
+        "node_modules/koffi": { version: "3.4.1", integrity: "sha512-koffi" },
+        "node_modules/@fontsource-variable/inter": { version: "5.3.2", integrity: "sha512-inter" },
+        "node_modules/vite": { version: "8.4.1", integrity: "sha512-vite" }
+      }
+    });
+    const missingTransitive = checkDependencies(dir);
+    expect(missingTransitive.ok).toBe(false);
+    expect(missingTransitive.reason).toContain("transitive-dep");
+
+    // Complete hidden lockfile (without uninstalled platform optional dep) -> passes!
+    await writeJson("node_modules/.package-lock.json", {
+      lockfileVersion: 3,
+      packages: {
+        "node_modules/koffi": { version: "3.4.1", integrity: "sha512-koffi" },
+        "node_modules/@fontsource-variable/inter": { version: "5.3.2", integrity: "sha512-inter" },
+        "node_modules/vite": { version: "8.4.1", integrity: "sha512-vite" },
+        "node_modules/transitive-dep": { version: "1.0.0", integrity: "sha512-trans" }
+      }
+    });
+    expect(checkDependencies(dir)).toEqual({ ok: true, reason: "in sync" });
+  });
+
+  it("detects deleted source files via build fingerprint stamps and verifies Studio assets", async () => {
+    const dir = await tempFixture("start-studio-fingerprint-");
+    const srcDir = path.join(dir, "src");
+    const distDir = path.join(dir, "dist");
+    const stampPath = path.join(dir, "node_modules", ".cache", "repospace", "build-stamp.json");
+    await fs.mkdir(srcDir, { recursive: true });
+    await fs.mkdir(path.join(distDir, "assets"), { recursive: true });
+
+    const fileA = path.join(srcDir, "a.ts");
+    const fileB = path.join(srcDir, "b.ts");
+    const outHtml = path.join(distDir, "index.html");
+    const outJs = path.join(distDir, "assets", "app-123.js");
+    await fs.writeFile(fileA, "export const a = 1;\n");
+    await fs.writeFile(fileB, "export const b = 2;\n");
+    await fs.writeFile(outHtml, '<!doctype html><script type="module" src="/assets/app-123.js"></script>');
+
+    // Referenced asset missing -> triggers rebuild
+    expect(await checkStudioAssets(outHtml)).toMatchObject({ ok: false });
+    expect((await needsBuild([outHtml], [srcDir], { studioIndexHtml: outHtml })).needed).toBe(true);
+
+    // Create referenced asset and adjust mtimes so dist is newer than src
+    await fs.writeFile(outJs, "console.log('ok');\n");
+    const older = new Date(Date.now() - 10_000);
+    const newer = new Date(Date.now() - 1_000);
+    await fs.utimes(fileA, older, older);
+    await fs.utimes(fileB, older, older);
+    await fs.utimes(outHtml, newer, newer);
+    await fs.utimes(outJs, newer, newer);
+
+    // Without stamp (manual build), mtime-only check reports up to date
+    expect((await needsBuild([outHtml], [srcDir], { stampPath, baseDir: dir, studioIndexHtml: outHtml })).needed).toBe(false);
+
+    // Write build stamp, then delete fileB (remaining mtimes do not advance)
+    const fp = await computeBuildFingerprint([srcDir], dir);
+    await fs.mkdir(path.dirname(stampPath), { recursive: true });
+    await fs.writeFile(stampPath, JSON.stringify({ builtAtMs: Date.now(), inputFingerprint: fp }));
+    expect((await needsBuild([outHtml], [srcDir], { stampPath, baseDir: dir, studioIndexHtml: outHtml })).needed).toBe(false);
+
+    await fs.unlink(fileB);
+    const afterDelete = await needsBuild([outHtml], [srcDir], { stampPath, baseDir: dir, studioIndexHtml: outHtml });
+    expect(afterDelete).toEqual({ needed: true, reason: "source tree changed" });
+  });
+
+  it("provides actionable startup error hints while redacting proxy credentials", async () => {
+    const netHints = await diagnoseStartupError(new Error("npm ci failed: ECONNRESET while fetching registry"), {
+      env: { HTTPS_PROXY: "http://alice:super-secret-pass@127.0.0.1:7890" },
+      platform: "win32",
+      probeTcp: async () => false
+    });
+    const joined = netHints.join("\n");
+    expect(joined).toContain("HTTPS_PROXY=http://***@127.0.0.1:7890");
+    expect(joined).not.toContain("super-secret-pass");
+    expect(joined).toContain("not accepting connections");
+    expect(joined).toContain("registry.npmjs.org");
+
+    const lockHints = await diagnoseStartupError(new Error("EBUSY: resource busy or locked, unlink node_modules/koffi"));
+    expect(lockHints.join("\n")).toContain("node_modules/");
+
+    const koffiHints = await diagnoseStartupError(new Error("Missing Windows koffi binding"), { platform: "win32" });
+    expect(koffiHints.join("\n")).toContain("--install");
+  });
+
+  it("loads and enforces --env-file permissions before running the --stop fast-path", async () => {
+    const dir = await privateFixture("start-studio-env-stop-");
+    tempDirs.push(dir);
+    const stateRoot = path.join(dir, "custom-state");
+    const instanceDir = path.join(stateRoot, "studio");
+    const envFile = path.join(dir, "studio.env");
+    await fs.writeFile(envFile, `REPOSPACE_STATE_DIR="${stateRoot}"\n`, { mode: 0o600 });
+
+    let shutdownRequested = false;
+    const running = await startStudioServer({
+      port: 0,
+      instanceStateDir: instanceDir,
+      onShutdownRequested: () => {
+        shutdownRequested = true;
+      }
+    });
+
+    try {
+      const envForStop = { ...process.env, HOME: dir, USERPROFILE: dir };
+      delete envForStop.REPOSPACE_STATE_DIR;
+      delete envForStop.VITEST;
+
+      // Missing --env-file must still fail on --stop
+      const missingRes = await promisify(execFile)(
+        process.execPath,
+        ["--", launcher, "--env-file", path.join(dir, "does-not-exist.env"), "--port", String(running.port), "--stop"],
+        { cwd: REPO_ROOT, env: envForStop, timeout: 10_000 }
+      ).catch((error) => error);
+      expect(missingRes.code).toBe(1);
+      expect(String(missingRes.stderr)).toContain("does-not-exist.env");
+
+      // Valid private --env-file supplies REPOSPACE_STATE_DIR and stops the running Studio
+      const stopRes = await promisify(execFile)(
+        process.execPath,
+        ["--", launcher, "--env-file", envFile, "--port", String(running.port), "--stop"],
+        { cwd: REPO_ROOT, env: envForStop, timeout: 10_000 }
+      );
+      expect(stopRes.stdout).toContain(`stopped ${running.url}`);
+      await vi.waitFor(async () => {
+        expect(shutdownRequested).toBe(true);
+        expect(await readStudioInstanceState(running.port, instanceDir)).toBeUndefined();
+      });
+    } finally {
+      await running.close().catch(() => undefined);
+    }
+  }, 15_000);
 });

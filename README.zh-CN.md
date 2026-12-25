@@ -90,7 +90,7 @@ Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户�
 <details>
 <summary>其他启动方式、CLI 自动发现、高级命令行隧道与中继部署</summary>
 
-- **源码仓库中的启动脚本**：macOS / Linux 运行 `sh start.sh`；Windows 双击 `start.cmd` 或运行 `.\start.ps1`。指定端口且不自动开浏览器：`npm run up -- --port 8768 --no-open`。
+- **源码仓库中的启动脚本**：macOS / Linux 运行 `./start.sh`（macOS 访达可直接双击 `start.command`）；Windows 双击 `start.cmd` 或运行 `.\start.ps1`。若 Studio 已在运行，再次双击或运行 `npm run up` 会自动签发新的一次性登录链接并在浏览器中重新打开，不会重复拉起冲突进程。更新代码后可用 `--restart` 平滑重启 Studio（已运行的项目桥接不受影响），用 `--stop` 停止 Studio；指定端口且不自动开浏览器：`npm run up -- --port 8768 --no-open`。
 - **只读预检与无密钥启动**（`--no-secrets` 会隐藏终端凭据，与 `--no-open` 同用时无自动登录，适合自检；通过 `npx` 传 `--env-file` 时请用 `npx -- repospace@0.5.1 studio --env-file <path>`，防止外层 Node 抢先解析 `--env-file`）：
   ```bash
   npx repospace@0.5.1 doctor --json

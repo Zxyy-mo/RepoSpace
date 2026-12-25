@@ -90,7 +90,7 @@ After verifying two reads + `.env` denial on the isolated sample, try this promp
 <details>
 <summary>Other launch options, CLI auto-discovery, advanced CLI tunnels and Worker Relay deployment</summary>
 
-- **Platform launchers (source checkout)**: Run `sh start.sh` on macOS/Linux, or double-click `start.cmd` / run `.\start.ps1` on Windows. Custom port without auto-opening browser: `npm run up -- --port 8768 --no-open`.
+- **Platform launchers (source checkout)**: Run `./start.sh` on macOS/Linux (or double-click `start.command` on macOS Finder), or double-click `start.cmd` / run `.\start.ps1` on Windows. Launching again while Studio is already running automatically mints a fresh one-time sign-in link and opens it in your browser without spawning a duplicate server. Use `--restart` to reload Studio after updates (running project bridges stay active), `--stop` to stop Studio cleanly, or `npm run up -- --port 8768 --no-open` for a custom port.
 - **Read-only diagnostics & secret-free Studio output** (`--no-secrets` suppresses terminal credentials and disables auto sign-in when paired with `--no-open`; when passing `--env-file` through `npx`, use `npx -- repospace@0.5.1 studio --env-file <path>` so outer Node does not intercept `--env-file`):
   ```bash
   npx repospace@0.5.1 doctor --json

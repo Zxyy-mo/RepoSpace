@@ -13,6 +13,7 @@ dist/
 # Private runtime state
 .repospace/
 studio.env
+studio-*.json
 bridge-state.json
 relay-state.json
 mcp-superassistant.config.json

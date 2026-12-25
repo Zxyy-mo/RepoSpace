@@ -11,6 +11,9 @@ repospace [studio] [options]
   --project-root <dir>           Register a project explicitly (default: no project added)
   --no-open                      Do not open the browser
   --no-secrets                   Hide the sign-in URL and access token from stdout
+  --restart                      Restart a running Studio instance (project bridges stay active)
+  --stop                         Stop a running Studio instance and exit
+  --new-instance                 Start a separate Studio instance instead of reopening an existing one
   --env-file <path>              Private environment file (default ~/.repospace/studio.env)
   -h, --help                     Show help
 
