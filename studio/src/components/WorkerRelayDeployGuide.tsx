@@ -69,15 +69,15 @@ export function WorkerRelayDeployGuide({
           </details>
         </li>
         <li>
-          保存 Worker 地址和首次部署生成的两项凭据。用管理令牌 <code>RELAY_ADMIN_TOKEN</code> 配对或更新权限，用{" "}
+          在终端确认保存后，可在「快速接入 → 公网 MCP → Worker 凭据」查看或复制。用管理令牌 <code>RELAY_ADMIN_TOKEN</code> 配对或更新权限，用{" "}
           <code>RELAY_ADMIN_PASSWORD</code> 在浏览器里批准客户端访问。
         </li>
         <li>
           {context === "connect"
             ? "打开「模式配置」，填入 Worker 地址并确认归属，再输入管理令牌并启动。"
-            : "在下方填写地址，确认归属后输入管理令牌。"}
+            : "在下方确认 Worker 地址。共享工作区可直接复用此地址已保存的管理令牌。"}
           {context === "setup" && "暂时无法部署时，可以先选「仅保存项目」。"}
-          同一 Worker 可以服务多个项目，各项目独立授权。
+          同一 Worker 可以服务多个项目，按项目设置权限。
         </li>
       </ol>
     </details>

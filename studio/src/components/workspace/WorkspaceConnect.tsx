@@ -14,6 +14,7 @@ import {
 import { Alert, Badge, Button, CodeBlock, Input, Label, StatusDot, Switch } from "../ui";
 import { CopyButton } from "../CopyButton";
 import { PublicClientGuides, type PublicClientGuideId } from "../connect/PublicClientGuides";
+import { WorkerCredentialsPanel } from "./WorkerCredentialsPanel";
 import { WorkerRelayDeployGuide } from "../WorkerRelayDeployGuide";
 
 const cards = [
@@ -30,12 +31,14 @@ export function preferredChannel(channels: Channel[]): QuickChannel {
 export function relayRequirement(data: WorkspaceState, settings: WorkspaceSettings) {
   const origin = normalizeUrlOrigin(settings.relayBaseUrl);
   const paired = !!origin && origin === data.pairedOrigin;
+  const saved = data.workerCredentials?.find((entry) => entry.origin === origin);
   const renew = paired && workspaceExpansion(data.publicMembers, settings, data.publicAgentPaths);
   return {
     paired,
     renew,
     origin,
-    needsToken: (!paired || renew) && (!origin || data.relayAdminTokenOrigin !== origin)
+    saved,
+    needsToken: !saved?.hasToken && (!paired || renew) && (!origin || data.relayAdminTokenOrigin !== origin)
   };
 }
 
@@ -54,6 +57,7 @@ function PublicGuide({ data, approved }: { data: WorkspaceState; approved: boole
       effectiveConnectorId={data.relayConnectorId}
       relayProxyUrl={data.active.relayProxyUrl}
       relayUrlApproved={approved}
+      hasSavedAdminToken={data.workerCredentials?.some((item) => item.origin === data.pairedOrigin && item.hasToken)}
       hasRelayOriginMismatch={false}
       publicClientGuide={guide}
       onPublicClientGuideChange={setGuide}
@@ -252,6 +256,9 @@ export function WorkspaceConnect({
   onRotate,
   token,
   setToken,
+  remember,
+  setRemember,
+  refreshCredentials,
   approved,
   setApproved
 }: {
@@ -264,11 +271,22 @@ export function WorkspaceConnect({
   onRotate: (c: Channel) => void;
   token: string;
   setToken: (token: string) => void;
+  remember: boolean;
+  setRemember: (remember: boolean) => void;
+  refreshCredentials: () => Promise<void>;
   approved: boolean;
   setApproved: (approved: boolean) => void;
 }) {
   const relay = relayRequirement(data, settings);
   const [proxyMsg, setProxyMsg] = React.useState("");
+  function changeOrigin(value: string) {
+    if (normalizeUrlOrigin(value) !== relay.origin) {
+      setApproved(false);
+      setToken("");
+      setRemember(true);
+    }
+    onChange({ ...settings, relayBaseUrl: value });
+  }
   const active = data.active?.members.filter((m) => m.enabled && m.channels.includes(view)).length ?? 0;
   const connected = data.active?.channels.includes(view) && active > 0;
   const address = connected ? (view === "public" ? data.publicUrl : data.url) : undefined;
@@ -397,15 +415,24 @@ export function WorkspaceConnect({
               autoComplete="off"
               placeholder="https://your-relay.workers.dev"
               value={settings.relayBaseUrl}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (normalizeUrlOrigin(value) !== relay.origin) {
-                  setApproved(false);
-                  setToken("");
-                }
-                onChange({ ...settings, relayBaseUrl: value });
-              }}
+              onChange={(e) => changeOrigin(e.target.value)}
             />
+            {data.workerCredentials?.some((item) => item.origin !== relay.origin) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                本机已保存
+                {data.workerCredentials
+                  .filter((item) => item.origin !== relay.origin)
+                  .map(({ origin }) => (
+                    <button
+                      key={origin}
+                      className="rounded-lg border px-2 py-1 text-brand hover:bg-secondary [overflow-wrap:anywhere]"
+                      onClick={() => changeOrigin(origin)}
+                    >
+                      {origin}
+                    </button>
+                  ))}
+              </div>
+            )}
             {relay.origin && (
               <label className="flex items-start gap-2 text-xs leading-5">
                 <input
@@ -427,19 +454,42 @@ export function WorkspaceConnect({
                     新增项目、扩大权限或更换 Agent 路径后，已连接的客户端需要重新授权。工作区地址保持不变。
                   </Alert>
                 )}
-                <Label htmlFor="workspace-admin">Worker 管理令牌（RELAY_ADMIN_TOKEN）</Label>
-                <Input
-                  id="workspace-admin"
-                  type="password"
-                  value={token}
-                  autoComplete="off"
-                  placeholder={relay.needsToken ? "本次配对或扩权需要令牌" : "可留空"}
-                  onChange={(e) => setToken(e.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  表单令牌仅用于本次启动。可在私有的 ~/.repospace/studio.env 中配置匹配的 RELAY_BASE_URL 和
-                  RELAY_ADMIN_TOKEN。
-                </p>
+                {(relay.needsToken || !!token || !data.workerCredentials) && (
+                  <>
+                    <Label htmlFor="workspace-admin">Worker 管理令牌（RELAY_ADMIN_TOKEN）</Label>
+                    <Input
+                      id="workspace-admin"
+                      type="password"
+                      value={token}
+                      maxLength={512}
+                      autoComplete="off"
+                      placeholder={relay.needsToken ? "本次配对或扩权需要令牌" : "可留空"}
+                      onChange={(e) => setToken(e.target.value)}
+                    />
+                    {data.workerCredentials && (
+                      <label className="flex items-center gap-2 text-xs">
+                        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                        配对或更新成功后，在本机记住此 Worker 的管理令牌
+                      </label>
+                    )}
+                  </>
+                )}
+                {data.workerCredentials === null && (
+                  <Alert variant="warning">无法读取本机凭据。请检查 Studio 私有目录权限，或输入令牌供本次使用。</Alert>
+                )}
+                {data.workerCredentials && (
+                  <WorkerCredentialsPanel
+                    key={relay.origin}
+                    origin={relay.origin}
+                    saved={relay.saved}
+                    pairingToken={relay.needsToken || token ? token : undefined}
+                    windows={data.credentialProtection === "windows"}
+                    refresh={async (savedToken) => {
+                      if (savedToken && savedToken === token.trim()) setToken("");
+                      await refreshCredentials();
+                    }}
+                  />
+                )}
               </>
             )}
             <details className="studio-disclosure">

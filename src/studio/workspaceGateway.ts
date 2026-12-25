@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { z } from "zod";
 import type { StudioProjectRegistry } from "./projectRegistry.js";
+import { editWorkerCredentials, workerCredentialSummary, workerSecret } from "./workerCredentials.js";
 import { WorkspaceProject } from "./workspaceProject.js";
 import {
   type WorkspaceData,
@@ -96,6 +97,8 @@ export class WorkspaceGateway {
       running: !!live,
       url: live?.http.url,
       relayAttached: live?.attached ?? false,
+      workerCredentials: await workerCredentialSummary(this.registry.getDirectory()).catch(() => null),
+      credentialProtection: process.platform === "win32" ? "windows" : "private-file",
       relayAdminTokenOrigin: process.env[DEFAULT_RELAY_ADMIN_TOKEN_ENV]?.trim()
         ? getEnvTrustedRelayBaseUrl()
         : undefined,
@@ -176,6 +179,24 @@ export class WorkspaceGateway {
             await writeWorkspace(this.registry, data);
           } else await this.start(data, request, release);
         }
+        const origin = this.live?.relay?.relayBaseUrl;
+        if (
+          request.action === "start" &&
+          request.rememberRelayToken &&
+          request.relayAdminToken &&
+          request.approveRelayBaseUrl &&
+          origin &&
+          origin === data.settings.relayBaseUrl
+        ) {
+          try {
+            await editWorkerCredentials(dir, { action: "save", origin, token: request.relayAdminToken });
+          } catch {
+            return {
+              ...(await this.status(data)),
+              credentialWarning: "工作区已启动，但管理令牌未保存。请在「Worker 凭据」中重新保存。"
+            };
+          }
+        }
         return this.status(data);
       } finally {
         if (!this.live) release();
@@ -222,7 +243,8 @@ export class WorkspaceGateway {
       },
       this.relayDir,
       [...capabilities],
-      scope
+      scope,
+      (origin) => workerSecret(this.registry.getDirectory(), origin, "token")
     );
     data.publicMembers = members;
     data.publicAgentPaths = settings.agentPaths;

@@ -109,6 +109,32 @@ describe("Studio workspace gateway", () => {
     await fs.rm(temp, { recursive: true, force: true });
   });
 
+  it("requires a local Studio session and a guarded POST to reveal a specific saved Worker secret", async () => {
+    const route = "workspace/worker-credentials";
+    const endpoint = studio.url + "/api/" + route;
+    const origin = "https://demo.example.test";
+    const request = { action: "reveal", origin, field: "token" };
+    const body = JSON.stringify(request);
+    await api(route, { action: "save", origin, token: "test-token", password: "test-password" });
+    await api(route, undefined, 405);
+    await api(route, { action: "reveal", origin }, 400);
+    const unauth = await fetch(endpoint, {
+      method: "POST",
+      headers: { "X-Studio-Request": "1", "Content-Type": "application/json" },
+      body
+    });
+    expect(unauth.status).toBe(401);
+    const other = await fetch(endpoint, {
+      method: "POST",
+      headers: { ...headers(), Origin: "https://other.example.test" },
+      body
+    });
+    expect(other.status).toBe(403);
+    const response = await fetch(endpoint, { method: "POST", headers: headers(), body });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ value: "test-token" });
+  });
+
   it("starts with no channels and supports an extension without issuing a local credential", async () => {
     const initial = await api();
     expect(initial.settings.channels).toEqual([]);
@@ -320,7 +346,7 @@ describe("Studio workspace gateway", () => {
     expect((await call(await token())).structuredContent.data.projects).toHaveLength(1);
   });
 
-  it("keeps the Worker URL, requires a new grant for another project even at the same power, and never persists admin credentials", async () => {
+  it("keeps the Worker URL, requires a new grant for another project even at the same power, and remembers a token only with consent", async () => {
     const admin = "test-admin-secret";
     const secret = "fake-pairing-secret";
     let generation = "gen-1";
@@ -442,7 +468,27 @@ describe("Studio workspace gateway", () => {
       const failure = await api("workspace", { action: "start", settings, revision, approveRelayBaseUrl: true }, 400);
       expect(JSON.stringify(failure)).toContain("RELAY_ADMIN_TOKEN");
       expect((await api()).running).toBe(true);
-      expect((await update("start", approval)).publicUrl).toBe(first.publicUrl);
+      const rejected = await api(
+        "workspace",
+        {
+          action: "start",
+          revision,
+          settings,
+          approveRelayBaseUrl: true,
+          relayAdminToken: "wrong-token",
+          rememberRelayToken: true
+        },
+        400
+      );
+      expect(rejected.code).toBe("RELAY_ADMIN_TOKEN_REJECTED");
+      expect((await api()).running).toBe(true);
+      expect((await api()).workerCredentials).toEqual([]);
+      const two = await update("start", { ...approval, rememberRelayToken: true });
+      expect(two.publicUrl).toBe(first.publicUrl);
+      expect(two.workerCredentials).toMatchObject([
+        { origin: settings.relayBaseUrl, hasToken: true, hasPassword: false }
+      ]);
+      expect(JSON.stringify(two)).not.toContain(admin);
       expect(generation).not.toBe("gen-1");
       await vi.waitFor(
         async () => {
@@ -453,6 +499,44 @@ describe("Studio workspace gateway", () => {
       );
       expect((await forward(original)).status).toBe(401);
       expect((await forward(access())).body).toContain(b.id);
+      const asTwo = access();
+      const secondGeneration = generation;
+      const origin = settings.relayBaseUrl;
+      const credentials = "workspace/worker-credentials";
+      const password = "synthetic-browser-password";
+      await api(credentials, { action: "save", origin, password });
+      expect(await api(credentials, { action: "reveal", origin, field: "password" })).toEqual({ value: password });
+      expect(await api(credentials, { action: "reveal", origin, field: "token" })).toEqual({ value: admin });
+      expect(JSON.stringify(await api())).not.toContain(password);
+      const oauth = await api("relay/oauth/status", {
+        approveRelayBaseUrl: true,
+        projectRoot: first.relayRoot,
+        relayConnectorId: first.relayConnectorId,
+        relayBaseUrl: origin
+      });
+      expect(oauth.oauthStatus.grants).toEqual([]);
+      const thirdRoot = path.join(temp, "Third");
+      await fs.mkdir(thirdRoot);
+      await api("projects", { name: "Third", projectRoot: thirdRoot, clientPreset: "local-cli", tunnel: "none" }, 201);
+      const third = (await api()).settings.members.find((m: { id: string }) => m.id !== a.id && m.id !== b.id);
+      settings.members.push({ ...third, enabled: true });
+      await api("workspace", { action: "start", revision, settings }, 409);
+      expect(generation).toBe(secondGeneration);
+      const three = await update("start", { approveRelayBaseUrl: true });
+      expect(three.publicUrl).toBe(first.publicUrl);
+      expect(generation).not.toBe(secondGeneration);
+      await vi.waitFor(
+        async () => {
+          expect((await api()).relayAttached).toBe(true);
+          expect(wss.clients.size).toBe(1);
+        },
+        { timeout: 5000 }
+      );
+      expect((await forward(asTwo)).status).toBe(401);
+      expect((await forward(access())).body).toContain(third.id);
+      await api(credentials, { action: "forget", origin });
+      expect((await api()).workerCredentials).toEqual([]);
+      expect((await api()).running).toBe(true);
       const second = generation;
       a.enabled = false;
       await update("start", { approveRelayBaseUrl: true });

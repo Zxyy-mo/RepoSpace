@@ -47,6 +47,7 @@ export const WorkspaceRequest = z
     channel: Channel.optional(),
     settings: SettingsSchema.optional(),
     relayAdminToken: z.string().trim().max(512).optional(),
+    rememberRelayToken: z.boolean().optional(),
     approveRelayBaseUrl: z.boolean().optional()
   })
   .strict();

@@ -656,8 +656,32 @@ function formatCredentials(secrets, showSecrets) {
   return lines.join("\n");
 }
 
+async function saveWorkerCredentials(request) {
+  const modulePath = path.join(REPO_ROOT, "dist", "studio", "workerCredentials.js");
+  const { editWorkerCredentials } = await import(pathToFileURL(modulePath).href);
+  await editWorkerCredentials(path.dirname(defaultStudioEnvPath()), request);
+}
+
+export async function offerStudioCredentials(rl, origin, secrets, save = saveWorkerCredentials) {
+  const { RELAY_ADMIN_TOKEN: token, RELAY_ADMIN_PASSWORD: password } = secrets;
+  if (!rl || !origin || (!token && !password)) return false;
+  const protection = process.platform === "win32" ? "用当前 Windows 账户加密" : "写入仅当前用户可读的明文文件";
+  const names = [token && "管理令牌", password && "浏览器审批密码"].filter(Boolean).join("和");
+  const answer = await rl.question(
+    `\n将 ${origin} 本次设置的${names}保存到本机 Studio 吗？${protection}，可在「快速接入 → 公网 MCP」查看和复制。 [Y/n]: `
+  );
+  if (answer.trim() && !/^y(?:es)?$/i.test(answer.trim())) return false;
+  try {
+    await save({ action: "save", origin, token, password });
+    return true;
+  } catch {
+    logStep("本机 Studio 未能保存新凭据，请在下方选择显示明文并自行保存。");
+    return false;
+  }
+}
+
 export function formatDeploySummary({
-  workerUrl, disableConsole, newlySetSecrets = {}, showSecrets = false, secretsOut, savedStudioEnv
+  workerUrl, disableConsole, newlySetSecrets = {}, showSecrets = false, secretsOut, savedStudioEnv, savedStudioCredentials
 }) {
   const divider = "=".repeat(60);
   const lines = [
@@ -668,7 +692,9 @@ export function formatDeploySummary({
   if (Object.keys(newlySetSecrets).length) {
     lines.push(formatCredentials(newlySetSecrets, showSecrets));
     if (secretsOut) lines.push(`  私有密钥文件 : ${secretsOut}（切勿提交到 Git）`);
-    if (!showSecrets && !secretsOut) {
+    if (savedStudioCredentials) {
+      lines.push("  已保存本次设置的凭据。可在 Studio「快速接入 → 公网 MCP → Worker 凭据」中查看和复制。");
+    } else if (!showSecrets && !secretsOut) {
       lines.push("  默认仅显示密钥预览。自动交付请用 --secrets-out <private-path>，明文输出需显式传 --show-secrets。",
         "  --save-studio-env 可将新写入的 RELAY_ADMIN_TOKEN 保存至私有 ~/.repospace/studio.env。",
         "  如未保存密钥，可用 --rotate-secrets 重置。");
@@ -678,7 +704,9 @@ export function formatDeploySummary({
   lines.push("",
     "  下一步:",
     "    1. 返回 Studio，或运行 npx repospace 打开 Studio",
-    "    2. 在项目配置选择「Cloudflare Worker Relay + OAuth 2.1」，填入 Base URL 与 RELAY_ADMIN_TOKEN 完成首次配对",
+    savedStudioCredentials
+      ? "    2. 在「快速接入 → 公网 MCP」选择并确认 Worker 地址。Studio 会复用已保存的同址管理令牌。"
+      : "    2. 在「快速接入 → 公网 MCP」填入 Worker 地址并确认归属，使用 RELAY_ADMIN_TOKEN 完成首次配对",
     "    3. 在 Gemini「关联应用」中添加自定义 MCP 应用，填入 https://<Worker>/mcp/<connectorId>，在自己的 Worker 授权页输入 RELAY_ADMIN_PASSWORD",
     divider, "");
   return lines.join("\n");
@@ -686,7 +714,7 @@ export function formatDeploySummary({
 
 export async function printDeploySummary(summary, rl) {
   process.stdout.write(formatDeploySummary(summary));
-  if (!rl || summary.showSecrets || summary.secretsOut || !Object.keys(summary.newlySetSecrets).length) return;
+  if (!rl || summary.showSecrets || summary.secretsOut || summary.savedStudioCredentials || !Object.keys(summary.newlySetSecrets).length) return;
   const answer = await rl.question("是否现在在终端明文显示本次新生成的密钥以便复制（请确保当前没有录屏或共享屏幕）? [y/N]: ");
   if (/^y(?:es)?$/i.test(answer.trim())) {
     process.stdout.write(`${formatCredentials(summary.newlySetSecrets, true)}\n`);
@@ -853,6 +881,10 @@ async function deploy(options, cwd) {
       }
     }
 
+    // Only offer a specific, confirmed Worker origin. Never associate secrets with a fallback URL from logs.
+    const confirmedOrigin = options.publicOrigin ?? (workerUrl && new URL(workerUrl).hostname.endsWith(".workers.dev") ? workerUrl : undefined);
+    const savedStudioCredentials = !secretsOut && await offerStudioCredentials(rl, confirmedOrigin, newlySetSecrets);
+
     // 5. Optionally save RELAY_BASE_URL (+ RELAY_ADMIN_TOKEN if freshly set) into private studio.env
     let savedStudioEnv = false;
     const studioEnvUpdates = {
@@ -863,7 +895,7 @@ async function deploy(options, cwd) {
 
     if (Object.keys(studioEnvUpdates).length > 0) {
       let shouldSave = options.saveStudioEnv;
-      if (!shouldSave && interactive) {
+      if (!shouldSave && interactive && !savedStudioCredentials) {
         const keysLabel = Object.keys(studioEnvUpdates).join(", ");
         const answer = (
           await rl.question(`\n是否将 ${keysLabel} 写入本机私有文件 ${envPath}（供 Studio 自动加载，绝不写入 RELAY_ADMIN_PASSWORD）? [Y/n]: `)
@@ -883,7 +915,7 @@ async function deploy(options, cwd) {
 
     await printDeploySummary({
       workerUrl, disableConsole: options.disableConsole, newlySetSecrets,
-      showSecrets: options.showSecrets, secretsOut, savedStudioEnv: savedStudioEnv ? envPath : undefined
+      showSecrets: options.showSecrets, secretsOut, savedStudioCredentials, savedStudioEnv: savedStudioEnv ? envPath : undefined
     }, rl);
   } finally {
     rl?.close();

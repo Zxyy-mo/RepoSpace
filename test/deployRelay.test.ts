@@ -12,6 +12,7 @@ import {
   mergeStudioEnvContent,
   normalizeHttpsOrigin,
   normalizeProxyUrl,
+  offerStudioCredentials,
   parseRelayDeployArgs,
   parseWranglerSecretList,
   printDeploySummary,
@@ -102,6 +103,29 @@ describe("deploy_relay.mjs helpers", () => {
   });
 
   const newlySetSecrets = { RELAY_ADMIN_TOKEN: "tok_1234567890abcd", RELAY_ADMIN_PASSWORD: "pwd_1234567890efgh" };
+
+  it("offers GUI storage only for newly set credentials and keeps terminal output masked", async () => {
+    const origin = "https://relay.example.test";
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const question = vi.fn().mockResolvedValueOnce("n").mockResolvedValue("");
+    const save = vi.fn();
+    expect(await offerStudioCredentials(undefined, origin, newlySetSecrets, save)).toBe(false);
+    expect(await offerStudioCredentials({question}, undefined, newlySetSecrets, save)).toBe(false);
+    expect(await offerStudioCredentials({question}, origin, {}, save)).toBe(false);
+    expect(question).not.toHaveBeenCalled();
+    expect(await offerStudioCredentials({question}, origin, newlySetSecrets, save)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    expect(await offerStudioCredentials({question}, origin, newlySetSecrets, save)).toBe(true);
+    expect(save).toHaveBeenCalledWith({action:"save", origin, token:newlySetSecrets.RELAY_ADMIN_TOKEN,
+      password:newlySetSecrets.RELAY_ADMIN_PASSWORD});
+    await printDeploySummary({workerUrl:origin,newlySetSecrets,savedStudioCredentials:true}, {question});
+    expect(question).toHaveBeenCalledTimes(2);
+    save.mockRejectedValueOnce(new Error(newlySetSecrets.RELAY_ADMIN_TOKEN));
+    expect(await offerStudioCredentials({question}, origin, newlySetSecrets, save)).toBe(false);
+    const output = stdout.mock.calls.map(([chunk]) => chunk).join("");
+    expect(output).toContain("Worker 凭据");
+    for (const value of Object.values(newlySetSecrets)) expect(output).not.toContain(value);
+  });
 
   it("masks previews and only reveals newly written credentials on explicit request", () => {
     expect(maskSecretPreview("")).toBe("••••••••");

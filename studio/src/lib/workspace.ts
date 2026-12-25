@@ -20,7 +20,17 @@ export type WorkspaceSettings = {
   members: WorkspaceMember[];
 };
 
+export type WorkerCredentialSummary = {
+  origin: string;
+  updatedAt: string;
+  hasToken: boolean;
+  hasPassword: boolean;
+};
+
 export type WorkspaceState = {
+  workerCredentials?: WorkerCredentialSummary[] | null;
+  credentialProtection?: "windows" | "private-file";
+  credentialWarning?: string;
   revision: string;
   settings: WorkspaceSettings;
   active?: WorkspaceSettings;
@@ -41,12 +51,24 @@ export const updateWorkspace = (
   action: "save" | "start" | "stop" | "rotate",
   revision: string,
   settings?: WorkspaceSettings,
-  options?: { relayAdminToken?: string; approveRelayBaseUrl?: boolean; channel?: Channel }
+  options?: { relayAdminToken?: string; rememberRelayToken?: boolean; approveRelayBaseUrl?: boolean; channel?: Channel }
 ) =>
   apiRequest<WorkspaceState>("/api/workspace", {
     method: "POST",
     body: JSON.stringify({ action, revision, settings, ...options })
   });
+type WorkerCredentialAction =
+  | { action: "save"; origin: string; token?: string; password?: string }
+  | { action: "forget"; origin: string }
+  | { action: "reveal"; origin: string; field: "token" | "password" };
+
+export function workerCredential(request: WorkerCredentialAction) {
+  return apiRequest<{ value?: string }>("/api/workspace/worker-credentials", {
+    method: "POST",
+    body: JSON.stringify(request)
+  });
+}
+
 export const exportWorkspaceExtension = (revision: string) =>
   apiRequest<{ filePath: string; proxyCommand: string }>("/api/workspace/credential", {
     method: "POST",

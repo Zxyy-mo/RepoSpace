@@ -31,6 +31,7 @@ export function RelayOAuthPanel({
   relayProxyUrl,
   effectiveConnectorId,
   relayUrlApproved,
+  hasSavedAdminToken,
   statusRelayBaseUrl,
   hasRelayOriginMismatch,
   defaultClientLabel,
@@ -46,6 +47,7 @@ export function RelayOAuthPanel({
   relayProxyUrl: string;
   effectiveConnectorId: string;
   relayUrlApproved: boolean;
+  hasSavedAdminToken?: boolean;
   statusRelayBaseUrl?: string;
   hasRelayOriginMismatch: boolean;
   defaultClientLabel: string;
@@ -107,7 +109,7 @@ export function RelayOAuthPanel({
       setOauthError("请先在「模式配置」勾选确认 Cloudflare Worker 源属于你本人。");
       return undefined;
     }
-    if (!oauthAdminToken.trim()) {
+    if (!hasSavedAdminToken && !oauthAdminToken.trim()) {
       setOauthError("请输入 RELAY_ADMIN_TOKEN（仅本次管理请求使用，绝不落盘）。");
       return undefined;
     }
@@ -285,7 +287,7 @@ export function RelayOAuthPanel({
 
       <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
         <div>
-          目标源（来自「模式配置」已确认地址）：
+          目标 Worker 地址：
           <code className="ml-1 font-mono text-foreground">{effectiveRelayBaseUrl || "未配置或格式无效"}</code>
           {effectiveConnectorId && (
             <span className="ml-2">
@@ -310,14 +312,16 @@ export function RelayOAuthPanel({
       {/* Admin token & primary real OAuth status query — matched h-10 heights */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="min-w-0 flex-1 space-y-1.5">
-          <Label htmlFor={`oauth-admin-token-${projectId}`}>RELAY_ADMIN_TOKEN（仅本次请求使用，不保存）</Label>
+          <Label htmlFor={`oauth-admin-token-${projectId}`}>
+            {hasSavedAdminToken ? "管理令牌（已保存，可临时替换）" : "RELAY_ADMIN_TOKEN（仅本次请求使用，不保存）"}
+          </Label>
           <Input
             id={`oauth-admin-token-${projectId}`}
             type="password"
             autoComplete="off"
             value={oauthAdminToken}
             onChange={(e) => setOauthAdminToken(e.target.value)}
-            placeholder="输入你的 Worker RELAY_ADMIN_TOKEN"
+            placeholder={hasSavedAdminToken ? "留空使用此 Worker 已保存的令牌" : "输入你的 Worker RELAY_ADMIN_TOKEN"}
           />
         </div>
         <Button
@@ -381,7 +385,7 @@ export function RelayOAuthPanel({
 
         {!oauthStatus ? (
           <p className="leading-relaxed text-muted-foreground">
-            输入 <code className="font-mono">RELAY_ADMIN_TOKEN</code> 并点击「查询授权状态」，即可向你自己的 Worker
+            {!hasSavedAdminToken && "输入管理令牌并"}点击「查询授权状态」，即可向你自己的 Worker
             读取真实授权记录、静态客户端状态并执行即时撤销。
           </p>
         ) : (

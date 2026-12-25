@@ -76,6 +76,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [token, setToken] = React.useState("");
+  const [remember, setRemember] = React.useState(true);
   const [approved, setApproved] = React.useState(false);
   const settingsSnapshot = React.useRef<WorkspaceSettings | undefined>(undefined);
   const [port, setPort] = React.useState("");
@@ -86,7 +87,10 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
         onSignedOut();
         return;
       }
-      if (err instanceof StudioApiError && err.code === "RELAY_ADMIN_TOKEN_REQUIRED") {
+      if (
+        err instanceof StudioApiError &&
+        (err.code === "RELAY_ADMIN_TOKEN_REQUIRED" || err.code === "RELAY_ADMIN_TOKEN_REJECTED")
+      ) {
         setTab("connect");
         setView("public");
       }
@@ -100,6 +104,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
     setDraft(result.settings);
     setPort(String(result.settings.port));
     const origin = normalizeUrlOrigin(result.settings.relayBaseUrl);
+    setRemember(true);
     setApproved(Boolean(origin && (origin === result.pairedOrigin || origin === result.relayAdminTokenOrigin)));
     setToken("");
   }
@@ -129,7 +134,11 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
         setPending(Object.values(summary.pendingCounts).reduce((sum, count) => sum + count, 0));
         if (current.revision !== data.revision) {
           setError("工作区已在其他窗口更新。请刷新后再编辑。");
-        } else if (current.relayAttached !== data.relayAttached) setData(current);
+        } else if (
+          current.relayAttached !== data.relayAttached ||
+          JSON.stringify(current.workerCredentials) !== JSON.stringify(data.workerCredentials)
+        )
+          setData(current);
       } catch (e) {
         if (live) fail(e);
       }
@@ -245,6 +254,8 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
           channel,
           relayAdminToken:
             action === "start" && approved && draft.channels.includes("public") ? token || undefined : undefined,
+          rememberRelayToken:
+            action === "start" && remember && approved && token.trim() && data.workerCredentials ? true : undefined,
           approveRelayBaseUrl: approved
         }
       );
@@ -252,6 +263,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
         setData(next);
         setToken("");
       } else adopt(next);
+      if (next.credentialWarning) setError(next.credentialWarning);
       if (action === "start" && !next.settings.channels.includes(view))
         setView(preferredChannel(next.settings.channels));
       setMessage(
@@ -373,6 +385,12 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
               onRotate={(c) => void apply("rotate", c)}
               token={token}
               setToken={setToken}
+              remember={remember}
+              setRemember={setRemember}
+              refreshCredentials={async () => {
+                const current = await getWorkspace();
+                setData((prev) => prev && { ...prev, workerCredentials: current.workerCredentials });
+              }}
               approved={approved}
               setApproved={setApproved}
             />
@@ -410,13 +428,16 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
       </main>
       <footer className="sticky bottom-0 z-20 border-t bg-card">
         <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-7">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <StatusDot tone={data.running ? "success" : "neutral"} />
             <span>
               {active ? "运行中 · " + accessible(active).length + " 个项目" : "已停止"}
               {onlyLocal && " · 仅本机"}
             </span>
             {dirty && <span className="text-status-warning">尚未应用</span>}
+            {relay.renew && draft.channels.includes("public") && (
+              <span className="text-status-warning">应用后公网客户端需重新授权</span>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             {dirty && (

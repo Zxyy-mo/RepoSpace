@@ -29,6 +29,7 @@ import {
   ClientPresetSchema,
   DEFAULT_MCP_PORT,
   MissingRelayAdminTokenError,
+  RejectedRelayAdminTokenError,
   REPO_ROOT,
   commandExists,
   createRelayStaticOAuthClient,
@@ -73,6 +74,7 @@ import { canExportToExtension, isStaticBearerToken } from "../control/exportPoli
 import { secretEquals } from "../utils/secretEquals.js";
 import { TaskNotifications } from "./taskNotifications.js";
 import { readJsonRequestBody, RequestBodyError } from "../server/requestBody.js";
+import { WorkerCredentialRequest, editWorkerCredentials, workerSecret } from "./workerCredentials.js";
 import { WorkspaceGateway } from "./workspaceGateway.js";
 import { CredentialRequest, WorkspaceRequest } from "./workspaceSettings.js";
 
@@ -472,6 +474,13 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       await serveStaticAsset(res, staticDir, pathname, method === "HEAD");
     } catch (error) {
       if (!res.headersSent) {
+        if (error instanceof RejectedRelayAdminTokenError) {
+          sendJson(res, 400, {
+            code: "RELAY_ADMIN_TOKEN_REJECTED",
+            error: "Worker 拒绝了管理令牌。请核对中继地址和 RELAY_ADMIN_TOKEN，已保存的令牌可在「快速接入 → 公网 MCP → Worker 凭据」中更新。"
+          });
+          return;
+        }
         if (error instanceof MissingRelayAdminTokenError) {
           sendJson(res, 400, {
             code: "RELAY_ADMIN_TOKEN_REQUIRED",
@@ -766,9 +775,12 @@ async function handleApiRequest(context: {
     return;
   }
 
-  if (pathname === "/api/workspace" || pathname === "/api/workspace/credential") {
+  if (pathname === "/api/workspace" || pathname === "/api/workspace/credential" || pathname === "/api/workspace/worker-credentials") {
     try {
-      if (pathname.endsWith("/credential") && method === "POST") {
+      if (pathname.endsWith("/worker-credentials") && method === "POST") {
+        const request = await readApiBody(req, WorkerCredentialRequest);
+        sendJson(res, 200, await editWorkerCredentials(await registry.ensureRegistryDir(), request));
+      } else if (pathname.endsWith("/credential") && method === "POST") {
         sendJson(res, 200, await context.workspace.credential(await readApiBody(req, CredentialRequest)));
       } else if (pathname === "/api/workspace" && method === "GET") {
         sendJson(res, 200, await context.workspace.inspect());
@@ -776,7 +788,8 @@ async function handleApiRequest(context: {
         sendJson(res, 200, await context.workspace.update(await readApiBody(req, WorkspaceRequest)));
       } else throw new StudioHttpError(405, "Method not allowed.");
     } catch (error) {
-      if (error instanceof StudioHttpError || error instanceof MissingRelayAdminTokenError || error instanceof RequestBodyError) throw error;
+      if (error instanceof StudioHttpError || error instanceof MissingRelayAdminTokenError ||
+          error instanceof RejectedRelayAdminTokenError || error instanceof RequestBodyError) throw error;
       throw new StudioHttpError(409, error instanceof Error ? error.message : "工作区更新失败。");
     }
     return;
@@ -987,6 +1000,10 @@ async function handleApiRequest(context: {
     return;
   }
 
+  const oauthAdminToken = async (body: z.infer<typeof RelayOAuthAdminRequestSchema>) =>
+    body.relayAdminToken?.trim() || (body.approveRelayBaseUrl && body.relayBaseUrl
+      ? await workerSecret(registry.getDirectory(), body.relayBaseUrl, "token") : undefined);
+
   if (pathname === "/api/relay/oauth/status" && method === "POST") {
     const body = await readApiBody(req, RelayOAuthAdminRequestSchema);
     const approvedRelayUrls = [
@@ -998,7 +1015,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false
     });
@@ -1017,7 +1034,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false,
       clientName: body.clientName,
@@ -1040,7 +1057,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false
     });
@@ -1059,7 +1076,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false,
       grantId: body.grantId
