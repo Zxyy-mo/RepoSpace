@@ -107,7 +107,8 @@ export async function readWorkspace(registry: StudioProjectRegistry): Promise<Wo
         name: "我的工作区",
         port: await allocateAvailablePort([], 0),
         agentPaths: {},
-        channels: ["local"],
+        // Highlight the public setup guide in Studio, but require an explicit choice before serving projects.
+        channels: [],
         relayBaseUrl: getEnvTrustedRelayBaseUrl() ?? "",
         relayProxyUrl: "",
         members: []

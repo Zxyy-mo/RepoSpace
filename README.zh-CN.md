@@ -16,7 +16,7 @@
 本分支运行 `npm run up` 进入共享工作区。单项目和多项目使用同一套页面。已发布的 npm 0.5.1 仍使用下方截图中的旧版入口。
 
 1. 在「项目管理」添加本地文件夹。新项目默认关闭。可以全部开启，也可以逐个设置只读、沙箱、直改、Agent 委派及可用渠道。
-2. 在「快速接入」启用本地、公网或扩展渠道。启动后，同一渠道只需连接一次。用 Gemini 自定义应用时，添加一个工作区 URL 即可。
+2. 在「快速接入」启用公网 MCP 或浏览器扩展。新工作区默认关闭所有渠道。启动后，同一渠道只需连接一次。用 Gemini 自定义应用时，添加一个工作区 URL 即可。
 3. 让客户端先调用 `list_projects`。之后每次项目操作都传 `project`，优先使用返回的项目 ID。任务审批和直改撤销按项目处理。
 
 [工作区使用指南](docs/workspace.zh-CN.md)介绍如何配置本地 Agent、处理权限变更和保留旧连接。
@@ -87,9 +87,10 @@ npx repospace@0.5.1
 
 | 接入方式 | 适合谁 | 操作 |
 | --- | --- | --- |
-| **Local** · 默认仅本机 | Codex、Claude Code、Cursor | 共享工作区使用 `REPOSPACE_WORKSPACE_TOKEN`，独立连接使用 `REPOSPACE_MCP_TOKEN_<端口>`。令牌轮换后更新客户端。 |
 | **Public** · 公网 MCP | Gemini、ChatGPT、Claude、Devin、Windsurf（经本机代理）等 | 确认自己的 Worker 地址，首次配对后复制同一个 HTTPS 工作区 URL。每个客户端单独完成 OAuth 授权，可分别撤销。详见[免扩展接入](docs/getting-started.zh-CN.md#免扩展接入)。 |
 | **Extension** · 浏览器扩展 | 通过本机代理访问项目的 Gemini 网页版 / AI Studio | 保留仅本机，核对第三方扩展权限，写入配置后启动本机代理。详见[图文教程](docs/getting-started.zh-CN.md)。 |
+
+本机调试或离线使用时，可在「工作区设置 → 高级设置」开启本地 MCP。共享工作区使用 `REPOSPACE_WORKSPACE_TOKEN`，独立连接使用 `REPOSPACE_MCP_TOKEN_<端口>`。本地 Agent 委派可单独启用。
 
 Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户端，直接在想用的客户端下达任务。它们共享项目权限，更改权限前请核对已授权客户端。工作区可同时启用三种渠道。需要单独的端口、凭据或旧配置时，从项目的「高级」进入独立连接。
 

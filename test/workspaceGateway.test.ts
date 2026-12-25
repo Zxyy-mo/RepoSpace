@@ -96,6 +96,8 @@ describe("Studio workspace gateway", () => {
       );
     }
     ({ settings, revision } = await api());
+    // Most integration tests exercise an explicitly enabled local client.
+    settings.channels = ["local"];
     const free = http.createServer();
     settings.port = await listen(free);
     await new Promise<void>((resolve) => free.close(() => resolve()));
@@ -105,6 +107,33 @@ describe("Studio workspace gateway", () => {
     await studio?.close();
     vi.unstubAllEnvs();
     await fs.rm(temp, { recursive: true, force: true });
+  });
+
+  it("starts with no channels and supports an extension without issuing a local credential", async () => {
+    const initial = await api();
+    expect(initial.settings.channels).toEqual([]);
+    expect(initial.running).toBe(false);
+    settings.members[0].enabled = true;
+    settings.channels = ["extension"];
+    const started = await update();
+    expect(started.active.channels).toEqual(["extension"]);
+    await api("workspace/credential", { channel: "local", revision }, 409);
+    expect((await call(await token("extension"))).structuredContent.data.projects).toHaveLength(1);
+  });
+
+  it("retains an existing local-only workspace and its permissions across restarts", async () => {
+    settings.members[0].enabled = true;
+    settings.members[0].channels = ["local"];
+    await update();
+    const original = await token();
+    await update("stop");
+    const saved = await api();
+    expect(saved.settings.channels).toEqual(["local"]);
+    expect(saved.settings.members[0].channels).toEqual(["local"]);
+    const restarted = await api("workspace", { action: "start", revision: saved.revision, settings: saved.settings });
+    revision = restarted.revision;
+    expect(await token()).toBe(original);
+    expect(restarted.active.channels).toEqual(["local"]);
   });
 
   it("isolates channels and sessions, edits and undoes in only one project, rotates expanded credentials and stops", async () => {

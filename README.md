@@ -16,7 +16,7 @@
 Run `npm run up` from this branch to open the shared workspace. The same dashboard handles one folder or many. The screenshots below show the older npm 0.5.1 release.
 
 1. Add local folders under Projects. New entries stay private until enabled. Select access channels and permissions individually or apply a preset in bulk.
-2. Start the workspace and connect each client once. The local server and extension proxy have separate credentials. Public clients share one Worker URL and authorize individually with OAuth.
+2. Choose Public MCP or Browser Extension in Quick Connect. All channels start disabled. Start the workspace and connect each client once. Public clients share one Worker URL and authorize individually with OAuth.
 3. Call `list_projects` first. Pass the returned ID as `project` on every project tool call. Tasks, approvals, audit logs and direct edit history stay scoped to their project.
 
 Adding access rotates affected local credentials or requires a new OAuth authorization. Keep the Studio process running. Existing standalone bridges remain available under Advanced. See the [workspace guide in Chinese](docs/workspace.zh-CN.md).
@@ -87,9 +87,10 @@ Read docs/AGENT_SETUP.md and follow its safety rules to verify Node.js and RepoS
 
 | Mode | Clients | How to connect |
 | --- | --- | --- |
-| **Local** · default | Codex, Claude Code, Cursor | Set `REPOSPACE_WORKSPACE_TOKEN` for a shared workspace or `REPOSPACE_MCP_TOKEN_<port>` for a standalone bridge. Update it after rotation. |
 | **Public** · remote MCP | Gemini, ChatGPT, Claude, Devin, Windsurf (via a local proxy) and other compatible clients | Confirm your Worker origin and pair the workspace. Copy [one HTTPS workspace URL](docs/13-worker-relay.md#public-mcp) into each client. Approve or revoke each OAuth grant separately. |
 | **Extension** · local proxy | Gemini Web / AI Studio via a browser extension | Review the third-party extension permissions, write the configuration and start the local proxy. See the [illustrated guide in Chinese](docs/getting-started.zh-CN.md). |
+
+For offline clients or debugging, enable Local MCP in Workspace Settings → Advanced. Use `REPOSPACE_WORKSPACE_TOKEN` for a shared workspace or `REPOSPACE_MCP_TOKEN_<port>` for a standalone bridge. Local agent handoff works independently.
 
 Public starts read-only. The URL alone grants no access. Clients share the project's permission policy, so review active grants before changing it. A workspace can enable all three channels at once. Use Advanced on a project for a standalone port, separate credentials or existing settings.
 

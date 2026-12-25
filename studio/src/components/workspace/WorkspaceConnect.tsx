@@ -11,16 +11,21 @@ import {
   type WorkspaceSettings,
   type WorkspaceState
 } from "@/lib/workspace";
-import { Alert, Badge, Button, CodeBlock, Input, Label, StatusDot } from "../ui";
+import { Alert, Badge, Button, CodeBlock, Input, Label, StatusDot, Switch } from "../ui";
 import { CopyButton } from "../CopyButton";
 import { PublicClientGuides, type PublicClientGuideId } from "../connect/PublicClientGuides";
 import { WorkerRelayDeployGuide } from "../WorkerRelayDeployGuide";
 
 const cards = [
-  { id: "local", title: "本地 MCP", icon: Laptop, detail: "Codex、Claude Code、Gemini CLI" },
-  { id: "public", title: "公网 MCP", icon: Globe, detail: "Gemini 网页版、ChatGPT 等" },
-  { id: "extension", title: "浏览器扩展", icon: Plug, detail: "MCP SuperAssistant 本地代理" }
+  { id: "public", title: "公网 MCP", icon: Globe, detail: "通过 Cloudflare 中继连接 Gemini、ChatGPT 等客户端" },
+  { id: "extension", title: "浏览器扩展", icon: Plug, detail: "通过 MCP SuperAssistant 和本机代理连接，无需公网中继" }
 ] as const;
+
+export type QuickChannel = (typeof cards)[number]["id"];
+
+export function preferredChannel(channels: Channel[]): QuickChannel {
+  return channels.includes("extension") && !channels.includes("public") ? "extension" : "public";
+}
 
 export function relayRequirement(data: WorkspaceState, settings: WorkspaceSettings) {
   const origin = normalizeUrlOrigin(settings.relayBaseUrl);
@@ -179,6 +184,64 @@ function Credentials({
   );
 }
 
+export function LocalMcpSettings({
+  settings,
+  data,
+  onChange,
+  onRotate,
+  busy
+}: {
+  settings: WorkspaceSettings;
+  data: WorkspaceState;
+  onChange: (value: WorkspaceSettings) => void;
+  onRotate: () => void;
+  busy: boolean;
+}) {
+  const enabled = settings.channels.includes("local");
+  const count = settings.members.filter((m) => m.enabled && m.channels.includes("local")).length;
+  const active =
+    data.active?.channels.includes("local") &&
+    data.active.members.some((m) => m.enabled && m.channels.includes("local"));
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Laptop className="size-4" /> 本地 MCP
+            {active && <Badge variant="success">运行中</Badge>}
+          </h3>
+          <p className="text-xs leading-5 text-muted-foreground">
+            供本机客户端直连或调试。关闭此渠道不影响浏览器扩展和本地 Agent 委派。
+          </p>
+        </div>
+        <Switch
+          aria-label="启用本地 MCP"
+          checked={enabled}
+          disabled={busy}
+          onCheckedChange={(checked) =>
+            onChange({
+              ...settings,
+              channels: checked ? [...settings.channels, "local"] : settings.channels.filter((c) => c !== "local")
+            })
+          }
+        />
+      </div>
+      {enabled && (
+        <p className="text-xs text-muted-foreground">应用后允许本机访问 {count} 个项目。可在「项目管理」中逐个调整。</p>
+      )}
+      {active && data.url && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/50 p-3">
+            <code className="text-sm [overflow-wrap:anywhere]">{data.url}</code>
+            <CopyButton value={data.url} label="复制地址" size="sm" />
+          </div>
+          <Credentials key={data.revision} channel="local" data={data} onRotate={onRotate} />
+        </>
+      )}
+    </div>
+  );
+}
+
 export function WorkspaceConnect({
   settings,
   data,
@@ -195,8 +258,8 @@ export function WorkspaceConnect({
   settings: WorkspaceSettings;
   data: WorkspaceState;
   onChange: (value: WorkspaceSettings) => void;
-  view: Channel;
-  setView: (view: Channel) => void;
+  view: QuickChannel;
+  setView: (view: QuickChannel) => void;
   onProjects: () => void;
   onRotate: (c: Channel) => void;
   token: string;
@@ -218,14 +281,14 @@ export function WorkspaceConnect({
         <div>
           <h2 className="text-xl font-semibold tracking-tight">接入渠道</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            一个地址连接多个项目。可同时开启多个渠道，分别控制可访问的项目。
+            一个地址连接多个项目。两种渠道可同时启用，项目权限分别设置。
           </p>
         </div>
         <Button variant="ghost" size="sm" onClick={onProjects}>
           管理项目 <ArrowRight className="size-4" />
         </Button>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         {cards.map(({ id, title, detail, icon: Icon }) => {
           const selected = view === id,
             checked = settings.channels.includes(id);
@@ -246,6 +309,7 @@ export function WorkspaceConnect({
                 <span className="flex items-center gap-2 pr-11 text-sm font-semibold">
                   <Icon className="size-4 text-brand" />
                   {title}
+                  {id === "public" && <Badge variant="success">推荐</Badge>}
                 </span>
                 <span className="mt-2 block text-xs leading-5 text-muted-foreground">{detail}</span>
               </button>
@@ -306,11 +370,7 @@ export function WorkspaceConnect({
           </>
         )}
         {!enabled ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onChange({ ...settings, channels: [...settings.channels, view] })}
-          >
+          <Button size="sm" onClick={() => onChange({ ...settings, channels: [...settings.channels, view] })}>
             启用{activeCard.title}
           </Button>
         ) : !count ? (
@@ -324,7 +384,7 @@ export function WorkspaceConnect({
           !address && (
             <p className="text-sm leading-relaxed text-muted-foreground">
               启动工作区后，在这里复制
-              {view === "public" ? "固定的 HTTPS 项目集合地址并管理 OAuth 授权。" : "连接地址并获取专用凭据。"}
+              {view === "public" ? "工作区的固定 HTTPS 地址并管理 OAuth 授权。" : "代理命令并导出扩展配置。"}
             </p>
           )
         )}

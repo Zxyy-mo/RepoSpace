@@ -59,9 +59,9 @@ const ALL_CHANNELS: ReadonlyArray<{
   hint: string;
   Icon: LucideIcon;
 }> = [
-  { id: "local", label: "本地 MCP", shortLabel: "本地", hint: "127.0.0.1 本机客户端", Icon: Terminal },
-  { id: "public", label: "公网中继", shortLabel: "公网", hint: "Cloudflare Worker Relay / OAuth 2.1", Icon: Globe },
-  { id: "extension", label: "浏览器扩展", shortLabel: "扩展", hint: "MCP-SuperAssistant 本机代理", Icon: Puzzle }
+  { id: "public", label: "公网 MCP", shortLabel: "公网", hint: "Cloudflare Worker Relay / OAuth 2.1", Icon: Globe },
+  { id: "extension", label: "浏览器扩展", shortLabel: "扩展", hint: "MCP SuperAssistant 本机代理", Icon: Puzzle },
+  { id: "local", label: "本地 MCP", shortLabel: "本地", hint: "127.0.0.1 本机客户端", Icon: Terminal }
 ];
 
 const PRESET_META: Record<PresetKind, { label: string; variant: BadgeVariant }> = {
@@ -85,7 +85,7 @@ function resolveMember(projectId: string, settings: WorkspaceSettings): Workspac
     sandbox: false,
     directEdit: false,
     agents: [],
-    channels: settings.channels.length > 0 ? [...settings.channels] : ["local"]
+    channels: ALL_CHANNELS.map(({ id }) => id)
   };
 }
 
@@ -129,6 +129,8 @@ export function WorkspaceProjects({
   );
   const configuredSet = React.useMemo(() => new Set<AgentId>(configuredAgents), [configuredAgents]);
   const globalChannelSet = React.useMemo(() => new Set<Channel>(settings.channels), [settings.channels]);
+
+  const visibleChannels = ALL_CHANNELS.filter(({ id }) => id !== "local" || globalChannelSet.has(id));
 
   const rows = React.useMemo(
     () => projects.map((project) => ({ project, member: resolveMember(project.id, settings) })),
@@ -1065,11 +1067,11 @@ export function WorkspaceProjects({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-foreground">允许访问此项目的渠道</span>
                             <span className="text-xs text-muted-foreground">
-                              渠道在快速接入中启用后生效
+                              仅已启用的渠道可访问项目
                             </span>
                           </div>
-                          <div className="grid gap-2 sm:grid-cols-3">
-                            {ALL_CHANNELS.map(({ id, label, hint, Icon }) => {
+                          <div className={cn("grid gap-2", visibleChannels.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
+                            {visibleChannels.map(({ id, label, hint, Icon }) => {
                               const globallyEnabled = globalChannelSet.has(id);
                               const checked = member.channels.includes(id);
                               const disabled = busy;
@@ -1123,7 +1125,7 @@ export function WorkspaceProjects({
                                       <span>{label}</span>
                                       {!globallyEnabled && (
                                         <Badge variant={checked ? "warning" : "outline"} className="px-1.5 text-[11px]">
-                                          {checked ? "工作区已关" : "工作区未开启"}
+                                          {checked ? "尚未启用" : "工作区未开启"}
                                         </Badge>
                                       )}
                                     </div>

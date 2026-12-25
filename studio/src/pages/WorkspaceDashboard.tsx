@@ -40,7 +40,13 @@ import { cn } from "@/lib/utils";
 import { Brand } from "@/components/Brand";
 import { Alert, Button, Input, Label, ModalDialog, PanelErrorBoundary, StatusDot } from "@/components/ui";
 import { HandoffWorker } from "@/components/HandoffWorker";
-import { WorkspaceConnect, relayRequirement } from "@/components/workspace/WorkspaceConnect";
+import {
+  LocalMcpSettings,
+  WorkspaceConnect,
+  preferredChannel,
+  relayRequirement,
+  type QuickChannel
+} from "@/components/workspace/WorkspaceConnect";
 import { WorkspaceProjects } from "@/components/workspace/WorkspaceProjects";
 import { WorkspaceAudit } from "@/components/workspace/WorkspaceAudit";
 import { WorkspaceTasks } from "@/components/workspace/WorkspaceTasks";
@@ -60,7 +66,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
   const [projects, setProjects] = React.useState<StudioProject[]>([]);
   const [native, setNative] = React.useState(false);
   const [tab, setTab] = React.useState<Tab>("connect");
-  const [view, setView] = React.useState<Channel>("local");
+  const [view, setView] = React.useState<QuickChannel>("public");
   const [dialog, setDialog] = React.useState<"add" | "settings" | null>(null);
   const [directory, setDirectory] = React.useState("");
   const [nickname, setNickname] = React.useState("");
@@ -104,7 +110,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
       setProjects(list.projects);
       setNative(list.nativeFolderPickerSupported);
       adopt(result);
-      setView(result.settings.channels[0] ?? "local");
+      setView(preferredChannel(result.settings.channels));
       setError("");
     } catch (e) {
       fail(e);
@@ -203,6 +209,10 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
     s.members.filter((m) => m.enabled && m.channels.some((c) => s.channels.includes(c)));
   const active = data.active;
   const count = accessible(draft).length;
+  const needsChannel = draft.channels.length === 0 && draft.members.some((m) => m.enabled);
+  const onlyLocal =
+    active?.channels.includes("local") &&
+    accessible(active).every((m) => !m.channels.some((c) => c !== "local" && active.channels.includes(c)));
   const relay = relayRequirement(data, draft);
   const needsRelay =
     draft.channels.includes("public") &&
@@ -242,7 +252,8 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
         setData(next);
         setToken("");
       } else adopt(next);
-      if (action === "start" && !next.settings.channels.includes(view)) setView(next.settings.channels[0] ?? "local");
+      if (action === "start" && !next.settings.channels.includes(view))
+        setView(preferredChannel(next.settings.channels));
       setMessage(
         action === "start" && !next.running
           ? "已关闭全部访问并保存配置。"
@@ -402,8 +413,8 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <StatusDot tone={data.running ? "success" : "neutral"} />
             <span>
-              {active ? "运行中 · " + accessible(active).length + " 个项目" : "已停止"} · 端口{" "}
-              {active?.port ?? draft.port}
+              {active ? "运行中 · " + accessible(active).length + " 个项目" : "已停止"}
+              {onlyLocal && " · 仅本机"}
             </span>
             {dirty && <span className="text-status-warning">尚未应用</span>}
           </div>
@@ -440,6 +451,15 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
                   <Power className="size-4" />
                   保存并停止全部访问
                 </Button>
+              ) : needsChannel ? (
+                tab !== "connect" ? (
+                  <Button size="sm" disabled={busy} onClick={() => go("connect")}>
+                    <Rocket className="size-4" />
+                    选择接入渠道
+                  </Button>
+                ) : (
+                  <span className="self-center text-xs text-muted-foreground">请先启用接入渠道</span>
+                )
               ) : (
                 <Button size="sm" disabled={busy} onClick={() => (tab === "projects" ? open("add") : go("projects"))}>
                   <Folders className="size-4" />
@@ -534,10 +554,11 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
             setDraft(settingsSnapshot.current ?? draft);
             setPort(String(draft.port));
           }}
+          preventDismiss={busy}
           maxWidthClass="max-w-2xl"
           footer={
             <Button
-              disabled={!draft.name.trim() || !Number.isInteger(+port) || +port < 1 || +port > 65535}
+              disabled={busy || !draft.name.trim() || !Number.isInteger(+port) || +port < 1 || +port > 65535}
               onClick={() => {
                 change({ ...draft, port: Number(port) });
                 setDialog(null);
@@ -548,28 +569,45 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
           }
         >
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
-              <div className="space-y-2">
-                <Label htmlFor="ws-name">工作区名称</Label>
-                <Input
-                  id="ws-name"
-                  maxLength={100}
-                  value={draft.name}
-                  onChange={(e) => change({ ...draft, name: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ws-port">MCP 端口</Label>
-                <Input
-                  id="ws-port"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                />
-              </div>
+            {notice}
+            <div className="space-y-2">
+              <Label htmlFor="ws-name">工作区名称</Label>
+              <Input
+                id="ws-name"
+                maxLength={100}
+                value={draft.name}
+                onChange={(e) => change({ ...draft, name: e.target.value })}
+              />
             </div>
+            <details
+              className="studio-disclosure rounded-xl border p-4"
+              open={data.settings.channels.includes("local")}
+            >
+              <summary className="cursor-pointer text-sm font-medium">
+                高级设置 <span className="ml-2 text-xs font-normal text-muted-foreground">服务端口与本地 MCP</span>
+              </summary>
+              <div className="mt-4 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="ws-port">服务端口</Label>
+                  <Input
+                    id="ws-port"
+                    className="w-28"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={port}
+                    onChange={(e) => setPort(e.target.value)}
+                  />
+                </div>
+                <LocalMcpSettings
+                  settings={draft}
+                  data={data}
+                  onChange={change}
+                  busy={busy}
+                  onRotate={() => void apply("rotate", "local")}
+                />
+              </div>
+            </details>
             <p className="text-sm text-muted-foreground">
               <Bot className="mr-1 inline size-4" />
               配置一次可执行路径，再为每个项目单独授权。移除路径会同时取消对应的项目选择。
