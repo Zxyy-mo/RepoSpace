@@ -682,7 +682,7 @@ export function WorkspaceProjects({
               请尝试更换项目名称或目录关键词。
             </EmptyState>
           ) : (
-            <ul className="space-y-2.5" aria-label="已注册项目列表">
+            <ul id="workspace-project-list" tabIndex={-1} className="scroll-mt-4 space-y-2.5" aria-label="已注册项目列表">
               {filteredRows.map(({ project, member }) => {
                 const expanded = expandedIds.includes(project.id);
                 const panelId = `workspace-project-panel-${project.id}`;

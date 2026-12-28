@@ -39,6 +39,7 @@ export function WorkerRelayDeployGuide({
       <ol className="list-decimal space-y-3 px-4 pb-4 pl-9 text-muted-foreground marker:font-medium marker:text-foreground [overflow-wrap:anywhere]">
         <li>
           <p>{windows ? "打开部署终端，确认后按提示登录 Cloudflare。" : "在本机终端运行以下命令，按提示登录 Cloudflare。"}</p>
+          <p className="mt-1">Wrangler 会向 Cloudflare 查询登录账户。RepoSpace 只判断是否已登录，不读取域名清单。</p>
           <label className="mt-2 flex cursor-pointer items-start gap-2">
             <input
               className="mt-1 shrink-0"

@@ -420,7 +420,7 @@ Options:
   --show-secrets            明文输出本次新生成或写入的密钥（默认脱敏，请勿用于共享日志）
   --secrets-out <path>      将本次密钥写入新建的私有文件，切勿提交到 Git
   --name <worker-name>      指定自定义 Worker 名称（默认读取 relay/wrangler.toml）
-  --public-origin <https>   通过 --var 固定 RELAY_PUBLIC_ORIGIN（如自定义域名）
+  --public-origin <https>   固定已绑定的中继地址（RELAY_PUBLIC_ORIGIN），不会绑定域名或修改 DNS
   --disable-console         通过 --var 关闭公网浏览器控制台（不影响 Studio 配对与 OAuth 同意页）
   --desktop-oauth           允许此 Worker 上的桌面 MCP 客户端用 127.0.0.1 或 [::1] 接收 OAuth 回调
   --proxy <http(s)://...>   为 Wrangler 指定代理（如 http://127.0.0.1:7890）
@@ -445,12 +445,13 @@ function sanitizedNpmEnv(baseEnv) {
 }
 
 function runSubprocess(command, args, { cwd = RELAY_DIR, env = process.env, capture = false, stream = true, stdinText } = {}) {
+  const output = capture ? "pipe" : stream ? "inherit" : "ignore";
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
       env,
       shell: false,
-      stdio: [stdinText !== undefined ? "pipe" : "inherit", capture ? "pipe" : "inherit", capture ? "pipe" : "inherit"]
+      stdio: [stdinText !== undefined ? "pipe" : "inherit", output, output]
     });
     let stdout = "";
     let stderr = "";
@@ -546,20 +547,11 @@ async function resolveWorkingEnv(options) {
   return { env, envPath, loadedStudioEnv };
 }
 
-async function checkCloudflareLogin(env, cwd) {
-  const res = await runWrangler(["whoami", "--json"], { env, cwd, capture: true, stream: false });
-  if (res.code !== 0) {
-    return { loggedIn: false, output: `${res.stdout}\n${res.stderr}`.trim() };
-  }
-  try {
-    const jsonStart = res.stdout.indexOf("{");
-    const parsed = jsonStart >= 0 ? JSON.parse(res.stdout.slice(jsonStart)) : {};
-    const email = typeof parsed.email === "string" ? parsed.email : undefined;
-    const account = Array.isArray(parsed.accounts) && parsed.accounts[0]?.name ? parsed.accounts[0].name : undefined;
-    return { loggedIn: true, email, account };
-  } catch {
-    return { loggedIn: true };
-  }
+export async function checkCloudflareLogin(env, cwd) {
+  // Wrangler sets a nonzero exit code when unauthenticated. Discard both streams
+  // so the login check never forwards or collects the account list or email.
+  const { code } = await runWrangler(["whoami", "--json"], { env, cwd, stream: false });
+  return code === 0;
 }
 
 async function listRemoteSecrets(options, env, cwd) {
@@ -774,10 +766,7 @@ async function deploy(options, cwd) {
   const consoleDepsReady = hasConsoleDependencies();
 
   if (options.checkOnly) {
-    let loginState = { loggedIn: false, email: undefined, account: undefined };
-    if (relayDepsReady) {
-      loginState = await checkCloudflareLogin(env, cwd);
-    }
+    const loggedIn = relayDepsReady && await checkCloudflareLogin(env, cwd);
     logStep(`Node.js: v${process.versions.node} (ok)`);
     logStep(`relay/ dependencies: ${relayDepsReady ? "ready" : "missing (run `npm ci` in relay/)"}`);
     logStep(`relay/console/ dependencies: ${consoleDepsReady ? "ready" : "missing (run `npm ci --prefix console` in relay/)"}`);
@@ -785,14 +774,14 @@ async function deploy(options, cwd) {
       `Cloudflare login: ${
         !relayDepsReady
           ? "skipped (wrangler not installed)"
-          : loginState.loggedIn
-            ? `authenticated${loginState.account ? ` (${loginState.account})` : ""}${loginState.email ? ` <${loginState.email}>` : ""}`
+          : loggedIn
+            ? "authenticated"
             : "not logged in (run relay deploy interactively)"
       }`
     );
     const proxy = env.HTTPS_PROXY || env.HTTP_PROXY;
     logStep(`Proxy: ${proxy ? redactProxyUrl(proxy) : "none (direct)"}`);
-    const allReady = relayDepsReady && consoleDepsReady && loginState.loggedIn;
+    const allReady = relayDepsReady && consoleDepsReady && loggedIn;
     return allReady ? 0 : 1;
   }
 
@@ -814,8 +803,7 @@ async function deploy(options, cwd) {
 
   // 2. Verify Cloudflare authentication (trigger interactive login if needed)
   logStep("Checking Cloudflare Wrangler authentication...");
-  let auth = await checkCloudflareLogin(env, cwd);
-  if (!auth.loggedIn) {
+  if (!(await checkCloudflareLogin(env, cwd))) {
     if (!interactive) {
       throw new Error(
         "Not logged in to Cloudflare. Run relay deploy interactively or set CLOUDFLARE_API_TOKEN."
@@ -828,14 +816,11 @@ async function deploy(options, cwd) {
         `wrangler login failed (exit ${loginRes.code}). If you are behind a local proxy, retry with --proxy http://127.0.0.1:7890.`
       );
     }
-    auth = await checkCloudflareLogin(env, cwd);
-    if (!auth.loggedIn) {
+    if (!(await checkCloudflareLogin(env, cwd))) {
       throw new Error("Cloudflare login did not complete. Please verify your Cloudflare session and try again.");
     }
   }
-  logStep(
-    `Cloudflare authenticated${auth.account ? ` (${auth.account})` : ""}${auth.email ? ` <${auth.email}>` : ""}.`
-  );
+  logStep("Cloudflare authenticated.");
 
   // A brand-new Worker must exist before uploading secrets.
   logStep(`Deploying Cloudflare Worker (wrangler ${deployArgs.join(" ")})...`);

@@ -246,6 +246,13 @@ normally `https://repospace-relay.<your-subdomain>.workers.dev`. That
 `*.workers.dev` URL stays fixed forever (until you delete the Worker); a custom
 domain is optional.
 
+To use a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/),
+attach an unused hostname to the Worker in Cloudflare under **Settings → Domains & Routes → Add → Custom Domain**.
+Wait for DNS and TLS to become active. Confirm the HTTPS origin in Studio, pair it, and authorize the new endpoint in your clients.
+Studio does not enumerate zones or copy saved credentials between origins.
+The deployment login check uses only the exit status of `wrangler whoami --json`.
+The `--public-origin` flag pins an existing origin. It does not create a domain binding or change DNS.
+
 Optional hardening in `relay/wrangler.toml` under `[vars]` (or via `--public-origin` / `--disable-console` on `npm run relay:deploy`):
 - `RELAY_PUBLIC_ORIGIN = "https://repospace-relay.<your-subdomain>.workers.dev"` — pins the canonical public origin for OAuth metadata and admin checks.
 - `RELAY_DISABLE_CONSOLE = "true"` — disables the browser admin console UI and cookie login while keeping the Bearer `/admin/*` API (used by Studio/CLI) and OAuth consent flow working.

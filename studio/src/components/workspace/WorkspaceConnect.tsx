@@ -306,7 +306,7 @@ export function WorkspaceConnect({
           管理项目 <ArrowRight className="size-4" />
         </Button>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div id="workspace-channels" tabIndex={-1} className="grid scroll-mt-4 gap-3 sm:grid-cols-2">
         {cards.map(({ id, title, detail, icon: Icon }) => {
           const selected = view === id,
             checked = settings.channels.includes(id);
@@ -354,7 +354,7 @@ export function WorkspaceConnect({
           );
         })}
       </div>
-      <section className="studio-panel space-y-4 p-4 sm:p-6">
+      <section id="workspace-connection" tabIndex={-1} className="studio-panel scroll-mt-4 space-y-4 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 font-semibold">
             {activeCard.title}
@@ -409,6 +409,23 @@ export function WorkspaceConnect({
         {view === "public" && enabled && (
           <div className="space-y-3 border-t pt-4 text-sm">
             <WorkerRelayDeployGuide deployed={!!relay.origin} context="config" />
+            <details className="studio-disclosure text-xs leading-5 text-muted-foreground">
+              <summary className="cursor-pointer">默认使用 workers.dev，也可以用自己的域名</summary>
+              <div className="mt-2 space-y-1 rounded-lg bg-secondary/50 p-3">
+                <p>
+                  在 Cloudflare 控制台选择对应的 Worker，进入「设置 → 域和路由 → 添加 → 自定义域」。请使用已由
+                  Cloudflare 托管的空闲子域名。Cloudflare 会创建 DNS 记录和证书。
+                </p>
+                <p>
+                  确认绑定生效后，在下方填写完整地址，例如 <code>https://mcp.example.com</code>。不要附加 /mcp
+                  路径。Studio 不会查询账户域名列表或替你修改 DNS。
+                </p>
+                <p>
+                  更换域名需要重新配对和授权。旧地址的令牌不会自动发送到新地址。如果已锁定中继地址，请先检查
+                  RELAY_PUBLIC_ORIGIN。
+                </p>
+              </div>
+            </details>
             <Label htmlFor="workspace-origin">Worker 中继地址</Label>
             <Input
               id="workspace-origin"

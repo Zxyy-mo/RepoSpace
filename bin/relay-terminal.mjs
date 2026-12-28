@@ -10,7 +10,8 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
 const prompt = () => createInterface({ input: process.stdin, output: process.stdout, historySize: 0 });
 const confirm = prompt();
 console.log("RepoSpace · Cloudflare Worker Relay\n");
-console.log("将登录 Cloudflare，创建或更新 repospace-relay。已有密钥会保留。");
+console.log("将由 Wrangler 检查 Cloudflare 登录状态，创建或更新 repospace-relay。已有密钥会保留。");
+console.log("RepoSpace 不会列举账户域名。若有多个账户，请先核对当前 Wrangler 账户。");
 if (desktopOAuth) console.log("此 Worker 的所有项目将允许桌面客户端使用本机 IP 回调。");
 const answer = await confirm.question("继续部署？[y/N] ");
 confirm.close();

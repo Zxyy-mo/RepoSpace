@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -17,6 +18,7 @@ import {
   parseWranglerSecretList,
   printDeploySummary,
   redactProxyUrl,
+  resolveWranglerBin,
   savePrivateSecretsFile,
   savePrivateStudioEnv
 } from "../scripts/deploy_relay.mjs";
@@ -296,6 +298,31 @@ Current Version ID: 00000000-0000-0000-0000-000000000000
       RELAY_ADMIN_TOKEN: "new-worker-token-abcdef"
     });
     expect(switchedWithToken).toContain('RELAY_ADMIN_TOKEN="new-worker-token-abcdef"');
+  });
+
+  it("uses only the Wrangler login exit status without forwarding account information", async () => {
+    const dir = await privateFixture("relay-login-");
+    tempDirs.push(dir);
+    const wrangler = resolveWranglerBin(dir);
+    await fs.mkdir(path.dirname(wrangler), { recursive: true });
+    await fs.writeFile(wrangler, `
+      if (process.argv.slice(2).join(" ") !== "whoami --json") process.exit(2);
+      console.log(JSON.stringify({email: "private@example.test", accounts: [{name: "private team"}]}));
+      console.error("private diagnostic");
+      process.exitCode = Number(process.env.MOCK_LOGIN_EXIT);
+    `);
+    const deploy = pathToFileURL(path.join(REPO_ROOT, "scripts", "deploy_relay.mjs")).href;
+    const script = `
+      import { checkCloudflareLogin } from ${JSON.stringify(deploy)};
+      console.log(await checkCloudflareLogin(process.env, process.cwd()));
+    `;
+    for (const code of [0, 1]) {
+      const result = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
+        cwd: dir, env: { ...process.env, MOCK_LOGIN_EXIT: String(code) }
+      });
+      expect(result.stdout.trim()).toBe(String(code === 0));
+      expect(result.stderr).toBe("");
+    }
   });
 
   it("prints help cleanly via CLI invocation", async () => {

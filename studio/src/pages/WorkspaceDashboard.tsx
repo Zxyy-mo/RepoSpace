@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   ArrowLeft,
   Bot,
+  BookOpen,
   Check,
   FolderOpen,
   Folders,
@@ -47,6 +48,8 @@ import {
   relayRequirement,
   type QuickChannel
 } from "@/components/workspace/WorkspaceConnect";
+import { WorkspaceGuide, type GuideTarget } from "@/components/workspace/WorkspaceGuide";
+import { rememberGuide, showGuideInitially, workspaceGuideStep } from "@/lib/workspaceGuide";
 import { WorkspaceProjects } from "@/components/workspace/WorkspaceProjects";
 import { WorkspaceAudit } from "@/components/workspace/WorkspaceAudit";
 import { WorkspaceTasks } from "@/components/workspace/WorkspaceTasks";
@@ -65,6 +68,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
   const [draft, setDraft] = React.useState<WorkspaceSettings>();
   const [projects, setProjects] = React.useState<StudioProject[]>([]);
   const [native, setNative] = React.useState(false);
+  const [guideOpen, setGuideOpen] = React.useState<boolean>();
   const [tab, setTab] = React.useState<Tab>("connect");
   const [view, setView] = React.useState<QuickChannel>("public");
   const [dialog, setDialog] = React.useState<"add" | "settings" | null>(null);
@@ -115,6 +119,7 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
       setProjects(list.projects);
       setNative(list.nativeFolderPickerSupported);
       adopt(result);
+      setGuideOpen((prev) => prev ?? showGuideInitially(result.settings));
       setView(preferredChannel(result.settings.channels));
       setError("");
     } catch (e) {
@@ -149,6 +154,10 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
       window.clearInterval(timer);
     };
   }, [data, legacy, fail]);
+
+  React.useEffect(() => {
+    if (guideOpen !== undefined) rememberGuide(guideOpen);
+  }, [guideOpen]);
 
   async function perform(fn: () => Promise<void>) {
     if (busy) return;
@@ -227,6 +236,30 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
     draft.channels.includes("public") &&
     accessible(draft).some((m) => m.channels.includes("public")) &&
     (!relay.origin || !approved || (relay.needsToken && !token.trim()));
+  const step = workspaceGuideStep(draft, data.running, dirty, needsRelay);
+  const goFromGuide = (target: GuideTarget) => {
+    if (target === "add" || target === "settings") return open(target);
+    if (target === "projects") go("projects");
+    else {
+      go("connect");
+      if (target === "relay") setView("public");
+      if (target === "connection") {
+        const channels = draft.channels.filter((c) => accessible(draft).some((m) => m.channels.includes(c)));
+        if (!channels.includes(view)) setView(preferredChannel(channels));
+      }
+    }
+    const ids = {
+      projects: "workspace-project-list",
+      channels: "workspace-channels",
+      relay: approved && relay.needsToken ? "workspace-admin" : "workspace-origin",
+      connection: "workspace-connection"
+    };
+    window.requestAnimationFrame(() => {
+      const field = document.getElementById(ids[target]);
+      field?.scrollIntoView({ block: target === "relay" ? "center" : "start" });
+      field?.focus({ preventScroll: true });
+    });
+  };
   const actionText = needsRelay ? "完成中继配置" : data.running ? "保存并应用" : "启动工作区";
   function change(next: WorkspaceSettings) {
     setDraft(next);
@@ -327,6 +360,20 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
               <span className="truncate text-sm font-medium text-muted-foreground">{draft.name}</span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="使用引导"
+                aria-expanded={guideOpen}
+                className={cn(guideOpen && "bg-brand-soft")}
+                onClick={() => {
+                  setGuideOpen(!guideOpen);
+                  if (!guideOpen) window.scrollTo(0, 0);
+                }}
+              >
+                <BookOpen className="size-4" />
+                <span className="hidden sm:inline">使用引导</span>
+              </Button>
               <Button variant="ghost" size="sm" onClick={() => open("settings")} aria-label="工作区设置">
                 <Settings2 className="size-4" />
                 <span className="hidden sm:inline">设置</span>
@@ -372,6 +419,21 @@ export function WorkspaceDashboard({ session, onSignedOut }: { session: SessionI
         </div>
       </header>
       <main className="mx-auto w-full min-w-0 max-w-[1120px] flex-1 space-y-5 px-4 py-6 sm:px-7 sm:py-8">
+        {guideOpen && (
+          <WorkspaceGuide
+            key={step}
+            current={step}
+            draft={draft}
+            view={view}
+            running={data.running}
+            needsRelay={needsRelay}
+            relayAttached={data.relayAttached}
+            busy={busy}
+            onGo={goFromGuide}
+            onStart={() => void apply("start")}
+            onClose={() => setGuideOpen(false)}
+          />
+        )}
         {!dialog && notice}
         <PanelErrorBoundary resetKey={tab}>
           {tab === "connect" && (
