@@ -36,6 +36,18 @@ describe("Worker credentials", () => {
     expect(await workerSecret(dir, other, "token")).toBe("other-token");
     await expect(editWorkerCredentials(dir, { action: "reveal", origin, field: "password" })).rejects.toThrow();
   });
+  it("remembers a verified address without copying or replacing credentials", async () => {
+    const alias = "https://workspace.dev.example.test";
+    await editWorkerCredentials(dir, { action: "save", origin, token, password });
+    await editWorkerCredentials(dir, { action: "remember", origin: alias });
+    await editWorkerCredentials(dir, { action: "remember", origin });
+    expect(await workerCredentialSummary(dir)).toMatchObject([
+      { origin, hasToken: true, hasPassword: true },
+      { origin: alias, hasToken: false, hasPassword: false }
+    ]);
+    expect(await workerSecret(dir, alias, "token")).toBeUndefined();
+    expect(await workerSecret(dir, origin, "token")).toBe(token);
+  });
   it("protects the stored values with DPAPI on Windows or owner-only mode on Unix", async () => {
     await editWorkerCredentials(dir, { action: "save", origin, token, password });
     const file = path.join(dir, ".env.worker-credentials");

@@ -31,6 +31,7 @@ export const WorkerCredentialRequest = z.discriminatedUnion("action", [
     token: secret.max(512).optional(),
     password: secret.optional()
   }),
+  z.strictObject({ ...target, action: z.literal("remember") }),
   z.strictObject({ ...target, action: z.literal("forget") }),
   z.strictObject({ ...target, action: z.literal("reveal"), field: Field })
 ]);
@@ -141,7 +142,9 @@ export async function editWorkerCredentials(dir: string, request: z.infer<typeof
   try {
     const all = await readItems(dir);
     const items = all.filter((it) => it.origin !== origin);
-    if (action.action === "save") {
+    if (action.action === "remember") {
+      items.unshift(all.find((it) => it.origin === origin) ?? { origin, updatedAt: new Date().toISOString() });
+    } else if (action.action === "save") {
       if (!action.token && !action.password) throw new Error("请至少填写一项凭据。");
       const item: Item = { ...all.find((it) => it.origin === origin), origin, updatedAt: new Date().toISOString() };
       for (const field of Field.options) {

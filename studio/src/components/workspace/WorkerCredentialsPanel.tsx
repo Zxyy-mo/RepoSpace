@@ -81,6 +81,7 @@ export function WorkerCredentialsPanel({
   windows: boolean;
   refresh: (savedToken?: string) => Promise<void>;
 }) {
+  const hasSecrets = saved?.hasToken || saved?.hasPassword;
   const [editing, setEditing] = React.useState(false);
   const [confirm, setConfirm] = React.useState(false);
   const [manualToken, setManualToken] = React.useState("");
@@ -131,7 +132,7 @@ export function WorkerCredentialsPanel({
             </Button>
             {saved && (
               <Button size="xs" variant="ghost" onClick={() => setConfirm(true)}>
-                移除
+                {hasSecrets ? "移除" : "移除地址"}
               </Button>
             )}
           </div>
@@ -141,7 +142,7 @@ export function WorkerCredentialsPanel({
         {windows ? "凭据由当前 Windows 账户加密。" : "凭据以明文保存在仅当前用户可读的本机文件中。"}
         {saved?.hasToken ? "新增项目时自动使用此 Worker 的管理令牌。" : "尚未保存管理令牌。"}
         {saved && !saved.hasPassword && "浏览器审批密码可单独补录。"}
-        {saved && "查看后 30 秒自动隐藏。"}
+        {hasSecrets && "查看后 30 秒自动隐藏。"}
       </p>
       {editing ? (
         <div className="mt-3 space-y-2">
@@ -178,7 +179,7 @@ export function WorkerCredentialsPanel({
         </div>
       ) : confirm ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span>移除本机保存的凭据？中继会继续运行。请先备份，移除后无法找回。</span>
+          <span>{hasSecrets ? "移除本机保存的凭据？中继会继续运行。请先备份，移除后无法找回。" : "移除本机保存的地址？Cloudflare 域名绑定会保留。"}</span>
           <Button size="sm" disabled={busy} onClick={() => change("forget")}>
             确认移除
           </Button>
@@ -187,7 +188,7 @@ export function WorkerCredentialsPanel({
           </Button>
         </div>
       ) : (
-        saved && (
+        saved && hasSecrets && (
           <div className="mt-3">
             {fields.map(
               (info) =>

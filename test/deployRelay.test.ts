@@ -220,6 +220,11 @@ Current Version ID: 00000000-0000-0000-0000-000000000000
     expect(extractDeployedWorkerUrl(sample)).toBe("https://repospace-relay.alice.workers.dev");
     expect(extractDeployedWorkerUrl("Published to https://relay.mydomain.example\n")).toBe("https://relay.mydomain.example");
     expect(extractDeployedWorkerUrl("no url here")).toBeUndefined();
+    expect(extractDeployedWorkerUrl(sample, "repospace-relay")).toBe("https://repospace-relay.alice.workers.dev");
+    expect(extractDeployedWorkerUrl(sample, "another")).toBeUndefined();
+    expect(extractDeployedWorkerUrl("https://relay.a.workers.dev.example.com", "relay")).toBeUndefined();
+    expect(extractDeployedWorkerUrl("https://relay.workers.dev", "relay")).toBeUndefined();
+    expect(extractDeployedWorkerUrl("https://unrelated.example", "repospace-relay")).toBeUndefined();
   });
 
   it("parses wrangler secret list JSON output even with leading banner lines", () => {

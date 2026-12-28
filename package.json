@@ -17,6 +17,7 @@
     "dist/",
     "studio/dist/",
     "scripts/deploy_relay.mjs",
+    "scripts/relay_domain.mjs",
     "relay/package.json",
     "relay/package-lock.json",
     "relay/src/*.ts",

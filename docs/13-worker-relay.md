@@ -203,6 +203,7 @@ or run `npm run relay:deploy` from the checkout.
 npx repospace relay deploy
 npx repospace relay deploy --dry-run                    # validate locally without login or upload
 npx repospace relay deploy --proxy http://127.0.0.1:7890
+npx repospace relay deploy --custom-domain workspace.dev.example.com
 npx repospace relay deploy --disable-console            # keep Studio pairing and OAuth
 npx repospace relay deploy --no-secrets                 # update code and console only
 npx repospace relay deploy --rotate-secrets             # replace both administrator credentials
@@ -246,12 +247,34 @@ normally `https://repospace-relay.<your-subdomain>.workers.dev`. That
 `*.workers.dev` URL stays fixed forever (until you delete the Worker); a custom
 domain is optional.
 
-To use a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/),
-attach an unused hostname to the Worker in Cloudflare under **Settings → Domains & Routes → Add → Custom Domain**.
-Wait for DNS and TLS to become active. Confirm the HTTPS origin in Studio, pair it, and authorize the new endpoint in your clients.
-Studio does not enumerate zones or copy saved credentials between origins.
-The deployment login check uses only the exit status of `wrangler whoami --json`.
-The `--public-origin` flag pins an existing origin. It does not create a domain binding or change DNS.
+For a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/),
+choose **2** in the deployment terminal or pass `--custom-domain workspace.dev.example.com`.
+Use an unused hostname in an active Cloudflare zone. For a source checkout,
+run `npm run build` first. Press Enter at the address menu to keep the default
+`workers.dev` address and skip custom domain checks.
+
+The custom domain option uses Wrangler credentials in memory. It looks up
+the supplied name and its parent zones by exact name, then checks only
+that hostname for Worker bindings and DNS records. The account needs access
+to read the zone and manage Workers. If DNS read access is unavailable, the
+terminal warns you and leaves conflict checks to Cloudflare. Review the account
+suffix, zone, hostname and Worker before confirming. Cloudflare provisions DNS
+and a certificate, which may expose the hostname in public certificate logs.
+The script requests a single binding without DNS or Worker override flags.
+It reuses an active binding to the same Worker. It keeps `workers.dev` enabled.
+
+The script checks the HTTPS deployment marker for up to 90 seconds before
+offering to save the origin and newly configured credentials. You can retry,
+enter another hostname, use the verified fallback when available, or cancel.
+Retries after publication reuse the same deployment. Cancelling or switching
+addresses leaves any deployed Worker and pending domain bindings in place.
+With `--yes`, a binding or verification error stops setup before updating secrets.
+
+Confirm the HTTPS origin in Studio, pair it, and authorize the new endpoint in
+your clients. Studio keeps saved credentials separate for each origin. If you
+already bound a domain manually, use its HTTPS URL directly in Studio.
+`--public-origin` pins an existing origin without changing DNS and cannot
+be combined with `--custom-domain`.
 
 Optional hardening in `relay/wrangler.toml` under `[vars]` (or via `--public-origin` / `--disable-console` on `npm run relay:deploy`):
 - `RELAY_PUBLIC_ORIGIN = "https://repospace-relay.<your-subdomain>.workers.dev"` — pins the canonical public origin for OAuth metadata and admin checks.

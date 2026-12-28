@@ -28,11 +28,15 @@
 
 ## 选择中继域名
 
-默认用 Worker 生成的 `workers.dev` 地址即可。需要自定义域名时，先在 [Cloudflare 控制台](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) 选择该 Worker，进入「设置 → 域和路由 → 添加 → 自定义域」。使用账户内已启用站点的空闲子域名，例如 `mcp.example.com`。如果已有 CNAME 或其他服务占用，换一个空闲子域名，保留原有记录。
+在「快速接入 → 公网 MCP」展开 Cloudflare 部署步骤。Windows 上点击「打开部署终端」，其他平台复制命令到终端运行。到「选择中继地址」时直接回车，默认使用 `workers.dev`。如需[自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)，按以下步骤操作。
 
-确认 Cloudflare 显示绑定成功、证书生效后，在「快速接入 → 公网 MCP」填写 `https://mcp.example.com`，不含路径。确认地址归属，再配对并重新授权客户端。旧地址保存的令牌不会自动发送到新地址。若 Worker 固定了 `RELAY_PUBLIC_ORIGIN`，需与新地址一致。`--public-origin` 只固定地址，无法代为绑定 DNS。
+1. 选择「2」，输入由 Cloudflare 托管的空闲域名，例如 `workspace.dev.example.com`。不要加 `https://`、端口或路径。源码版也可以先运行 `npm run build`，再运行 `npm run relay:deploy -- --custom-domain workspace.dev.example.com`。
+2. 核对站点、账户尾号、完整域名和目标 Worker，输入 `y` 确认。脚本按输入的域名及其上级域名查找已启用的站点，只检查目标域名的绑定和 DNS 记录，不获取账户域名清单。如果没有 DNS 读取权限，终端会提示改由 Cloudflare 在绑定时检查冲突。新绑定会创建 DNS 记录并申请 HTTPS 证书，域名可能出现在公开证书日志中。
+3. 等待 HTTPS 验证通过后按提示保存。回到 Studio，确认 `https://workspace.dev.example.com`，完成配对并在客户端重新授权。已保存的旧地址凭据不会自动复制到新地址。已有 Worker 可以只保存新地址，再从备份补录凭据。
 
-Studio 不会为此列举 Cloudflare 账户下的域名。部署时 Wrangler 会查询登录账户，RepoSpace 的登录检查只判断命令是否成功。使用多个 Cloudflare 账户时，请先核对 Wrangler 当前登录的账户。
+遇到拼写错误、域名被占用或证书尚未生效，可以重新输入、改用可用的 `workers.dev` 地址或取消。验证最多等待 90 秒，部署后可选「4」重试。重试不会再次发布 Worker。取消或切换到备用地址会保留已发布的 Worker 和已创建的绑定，需要移除时请在 Cloudflare 控制台操作。
+
+如果已手动绑定并启用 HTTPS，直接在 Studio 填写完整地址即可。若 Worker 固定了 `RELAY_PUBLIC_ORIGIN`，需与新地址一致。`--public-origin` 只固定地址，不能与 `--custom-domain` 同用。
 
 ## 管理 Worker 凭据
 

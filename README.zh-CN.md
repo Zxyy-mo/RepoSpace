@@ -115,7 +115,7 @@ Public 默认只读，知道 URL 仍需授权。可以同时接入多个客户�
   ```
   - **Studio 自动发现**：在同用户默认状态目录下通过 CLI 启动成功的项目（包含 Local 模式）会自动出现在 Studio 中（带克制 `CLI` 徽章），支持查看真实运行状态/端口/权限、复制端点、审计与审批、停止、移除及显式切换为三种 Studio 模式（配置只读）。若同目录已有 Studio 项目，仅临时展示 CLI 运行参数，CLI 停止后自动恢复原保存配置。
   - **高级 CLI 路径与状态隔离**：外部反向代理（`--tunnel external --public-base-url <https-url>`）、Cloudflare Quick Tunnel（`--tunnel cloudflare`）、远程静态 Bearer 模式 Worker Relay（`--tunnel worker-relay --relay-auth-mode bearer`）以及自定义命令/配置文件参数（`--exec-mode`、`--allowed-commands`、`--config`）继续由 CLI 完整支持（详见 [Linux 与高级隧道部署](docs/11-linux-server-tunnel.md)）。传入 `--state-dir <path>` 或设置 `REPOSPACE_STATE_DIR` 时与用户默认注册表完全隔离，不会写入 Studio 项目列表。
-- **固定公网地址（Worker Relay）** 可在 Studio 展开 Cloudflare 部署步骤。Windows 用户点击「打开部署终端」，其他平台复制命令运行。包含此功能的 npm 版本支持 `npx repospace relay deploy`，已发布的 0.5.1 暂不支持。详见 [Worker Relay 指南](docs/13-worker-relay.md) 和 [Linux 部署](docs/11-linux-server-tunnel.md)。
+- **固定公网地址（Worker Relay）** 可在 Studio 展开 Cloudflare 部署步骤。Windows 用户点击「打开部署终端」，其他平台复制命令运行。选择地址时回车使用 `workers.dev`，选「2」自动绑定[自定义域名](docs/workspace.zh-CN.md#选择中继域名)。包含此功能的 npm 版本支持 `npx repospace relay deploy`，已发布的 0.5.1 暂不支持。详见 [Worker Relay 指南](docs/13-worker-relay.md) 和 [Linux 部署](docs/11-linux-server-tunnel.md)。
 
 </details>
 

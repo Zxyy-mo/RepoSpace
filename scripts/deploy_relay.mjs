@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { Writable } from "node:stream";
 import { createInterface } from "node:readline/promises";
+import { chooseHostname, cloudflareClient, deployWithDomain, DomainError, normalizeCustomDomain } from "./relay_domain.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ALLOWED_STUDIO_ENV_KEYS,
@@ -23,7 +24,7 @@ const packagedConsole = path.join(REPO_ROOT, "dist", "relay-console");
 export const REQUIRED_RELAY_SECRETS = ["RELAY_ADMIN_TOKEN", "RELAY_ADMIN_PASSWORD"];
 
 const MAX_ENV_FILE_BYTES = 16 * 1024;
-const WORKERS_DEV_URL_PATTERN = /https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.workers\.dev\b/gi;
+const WORKERS_DEV_URL_PATTERN = /https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.workers\.dev(?![.\w:-])/gi;
 const ANY_HTTPS_ORIGIN_PATTERN = /https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d+)?\b/gi;
 
 export function parseRelayDeployArgs(rawArgs) {
@@ -42,6 +43,7 @@ export function parseRelayDeployArgs(rawArgs) {
     secretsOut: undefined,
     yes: false,
     name: undefined,
+    customDomain: undefined,
     publicOrigin: undefined,
     proxy: undefined,
     envFile: undefined
@@ -92,6 +94,11 @@ export function parseRelayDeployArgs(rawArgs) {
       }
       options.name = value;
       if (consumedNext) i += 1;
+    } else if (arg === "--custom-domain" || arg.startsWith("--custom-domain=")) {
+      const inline = arg.startsWith("--custom-domain=") ? arg.slice("--custom-domain=".length) : undefined;
+      const { value, consumedNext } = readValue("--custom-domain", inline, i);
+      options.customDomain = normalizeCustomDomain(value);
+      if (consumedNext) i += 1;
     } else if (arg === "--public-origin" || arg.startsWith("--public-origin=")) {
       const inline = arg.startsWith("--public-origin=") ? arg.slice("--public-origin=".length) : undefined;
       const { value, consumedNext } = readValue("--public-origin", inline, i);
@@ -112,6 +119,9 @@ export function parseRelayDeployArgs(rawArgs) {
     }
   }
 
+  if (options.customDomain && options.publicOrigin) {
+    throw new Error("--custom-domain and --public-origin cannot be used together.");
+  }
   if (options.noSecrets && options.rotateSecrets) {
     throw new Error("--no-secrets and --rotate-secrets cannot be used together.");
   }
@@ -161,9 +171,17 @@ export function maskSecretPreview(value) {
   return value.length <= 10 ? "••••••••" : `${value.slice(0, 4)}••••••${value.slice(-4)}`;
 }
 
-export function extractDeployedWorkerUrl(outputText) {
+export function extractDeployedWorkerUrl(outputText, service) {
   const text = String(outputText ?? "");
   const workersMatches = text.match(WORKERS_DEV_URL_PATTERN);
+  if (service) {
+    // Never deliver credentials to an arbitrary fallback link in Wrangler logs.
+    const match = workersMatches?.findLast((url) => {
+      const labels = new URL(url).hostname.split(".");
+      return labels.length === 4 && labels[0] === service.toLowerCase();
+    });
+    return match ? new URL(match).origin : undefined;
+  }
   if (workersMatches && workersMatches.length > 0) {
     return new URL(workersMatches[workersMatches.length - 1]).origin;
   }
@@ -420,6 +438,8 @@ Options:
   --show-secrets            明文输出本次新生成或写入的密钥（默认脱敏，请勿用于共享日志）
   --secrets-out <path>      将本次密钥写入新建的私有文件，切勿提交到 Git
   --name <worker-name>      指定自定义 Worker 名称（默认读取 relay/wrangler.toml）
+  --custom-domain <host>    自动绑定自有域名（如 workspace.dev.example.com），保留 workers.dev，不覆盖已有 DNS
+                            交互部署可直接选择。与 --yes 同用时按指定域名执行，失败即停止
   --public-origin <https>   固定已绑定的中继地址（RELAY_PUBLIC_ORIGIN），不会绑定域名或修改 DNS
   --disable-console         通过 --var 关闭公网浏览器控制台（不影响 Studio 配对与 OAuth 同意页）
   --desktop-oauth           允许此 Worker 上的桌面 MCP 客户端用 127.0.0.1 或 [::1] 接收 OAuth 回调
@@ -554,6 +574,37 @@ export async function checkCloudflareLogin(env, cwd) {
   return code === 0;
 }
 
+export async function connectDomainApi(env, cwd) {
+  let credentials;
+  try {
+    // Keep the credential in memory. Never stream stdout/stderr or log the result.
+    const result = await runWrangler(["auth", "token", "--json"], {
+      env: { ...env, WRANGLER_WRITE_LOGS: "false", WRANGLER_SEND_METRICS: "false" },
+      cwd,
+      capture: true,
+      stream: false
+    });
+    if (result.code === 0) credentials = JSON.parse(result.stdout);
+  } catch { /* Subprocess and JSON diagnostics can include credentials. */ }
+  if (!credentials) throw new DomainError("无法读取 Wrangler 授权，请重新登录 Cloudflare。");
+  let network;
+  try {
+    network = await Promise.all([import("../dist/net/envProxy.js"), import("../dist/net/boundedResponse.js")]);
+  } catch {
+    throw new DomainError("未找到 RepoSpace 网络组件。源码版请先运行 npm run build，或改用默认地址。");
+  }
+  const [{ proxyAwareFetch }, { readBoundedResponseBytes }] = network;
+  const fetcher = (url, init) => proxyAwareFetch(url, init, env);
+  return { api: cloudflareClient(credentials, fetcher, readBoundedResponseBytes), fetcher };
+}
+
+// Close readline while Wrangler is running so it can use the terminal for login.
+async function askDomain(prompt) {
+  const rl = createDeployPrompts();
+  try { return await rl.question(prompt); }
+  finally { rl.close(); }
+}
+
 async function listRemoteSecrets(options, env, cwd) {
   const args = ["secret", "list", "--format", "json"];
   if (options.name) args.push("--name", options.name);
@@ -652,6 +703,19 @@ async function saveWorkerCredentials(request) {
   const modulePath = path.join(REPO_ROOT, "dist", "studio", "workerCredentials.js");
   const { editWorkerCredentials } = await import(pathToFileURL(modulePath).href);
   await editWorkerCredentials(path.dirname(defaultStudioEnvPath()), request);
+}
+
+export async function offerStudioAddress(rl, origin, save = saveWorkerCredentials) {
+  const answer = await rl.question(`将已验证的 ${origin} 保存到本机 Studio 吗？旧域名的凭据不会自动复制。 [Y/n]: `);
+  if (answer.trim() && !/^y(?:es)?$/i.test(answer.trim())) return false;
+  try {
+    await save({ action: "remember", origin });
+    logStep("已保存中继地址。在「快速接入 → 公网 MCP」确认新地址后，可从备份补录管理令牌。");
+    return true;
+  } catch {
+    logStep("未能保存地址，请在 Studio 手动填写。");
+    return false;
+  }
 }
 
 export async function offerStudioCredentials(rl, origin, secrets, save = saveWorkerCredentials) {
@@ -797,8 +861,16 @@ async function deploy(options, cwd) {
   if (!packaged) await runNpmInRelay(["run", "build:console"], "Building Relay Admin Console...", env);
   const deployArgs = buildWranglerDeployArgs(options);
   if (options.dryRun) {
+    if (options.customDomain) logStep("仅校验域名格式和本地构建，未查询 Cloudflare、绑定域名或验证 HTTPS。");
     const result = await runWrangler([...deployArgs, "--dry-run"], { env: sanitizedNpmEnv(env), cwd });
     return result.code;
+  }
+
+  const ask = interactive ? askDomain : undefined;
+  const hostname = options.customDomain ?? (ask && !options.publicOrigin ? await chooseHostname(ask) : undefined);
+  if (hostname === null) {
+    logStep("已取消，未部署。");
+    return 0;
   }
 
   // 2. Verify Cloudflare authentication (trigger interactive login if needed)
@@ -822,17 +894,42 @@ async function deploy(options, cwd) {
   }
   logStep("Cloudflare authenticated.");
 
-  // A brand-new Worker must exist before uploading secrets.
-  logStep(`Deploying Cloudflare Worker (wrangler ${deployArgs.join(" ")})...`);
-  const deployRes = await runWrangler(deployArgs, { env, cwd, capture: true, stream: true });
-  if (deployRes.code !== 0) {
-    const hint = !env.HTTPS_PROXY && !env.HTTP_PROXY
-      ? " (If network access requires a local proxy, retry with --proxy http://127.0.0.1:7890)"
-      : "";
-    throw new Error(`wrangler deploy failed with exit code ${deployRes.code}.${hint}`);
-  }
+  // Leave the normal workers.dev trigger enabled. Pinning RELAY_PUBLIC_ORIGIN
+  // before the certificate is live would break both retries and fallback.
+  const config = await fs.readFile(path.join(cwd, "wrangler.toml"), "utf8");
+  const configuredName = config.split(/^\s*\[/m, 1)[0].match(/^\s*name\s*=\s*["']([a-z\d][a-z\d-]{0,62})["']/im)?.[1];
+  const service = options.name ?? configuredName;
+  if (!service) throw new Error("无法确认 Worker 名称，请用 --name 指定。");
+  const publish = async (target) => {
+    const args = [...deployArgs];
+    if (target) {
+      env.CLOUDFLARE_ACCOUNT_ID = target.accountId;
+      if (!options.name) args.push("--name", service);
+      args.push("--var", "RELAY_DEPLOYMENT_ID:" + target.deploymentId);
+    }
+    logStep(`Deploying Cloudflare Worker (wrangler ${args.join(" ")})...`);
+    const deployRes = await runWrangler(args, { env, cwd, capture: true, stream: true });
+    if (deployRes.code !== 0) {
+      const hint = !env.HTTPS_PROXY && !env.HTTP_PROXY
+        ? " (If network access requires a local proxy, retry with --proxy http://127.0.0.1:7890)"
+        : "";
+      throw new Error(`wrangler deploy failed with exit code ${deployRes.code}.${hint}`);
+    }
+    const output = `${deployRes.stdout}\n${deployRes.stderr}`;
+    if (options.publicOrigin) return options.publicOrigin;
+    return extractDeployedWorkerUrl(output, service);
+  };
 
-  const workerUrl = options.publicOrigin ?? extractDeployedWorkerUrl(`${deployRes.stdout}\n${deployRes.stderr}`);
+  // A brand-new Worker must exist before attaching a hostname or uploading secrets.
+  const workerUrl = hostname === undefined ? await publish() : await deployWithDomain({
+    hostname, service, accountId: env.CLOUDFLARE_ACCOUNT_ID, ask, log: logStep,
+    connect: () => connectDomainApi(env, cwd), publish
+  });
+  if (workerUrl === null) {
+    logStep("已取消后续操作，未更改密钥和 Studio 配置。");
+    return 0;
+  }
+  const customBound = hostname !== undefined && workerUrl && !new URL(workerUrl).hostname.endsWith(".workers.dev");
 
   // 4. Configure required Worker secrets (RELAY_ADMIN_TOKEN & RELAY_ADMIN_PASSWORD)
   const rl = interactive ? createDeployPrompts() : undefined;
@@ -867,20 +964,22 @@ async function deploy(options, cwd) {
     }
 
     // Only offer a specific, confirmed Worker origin. Never associate secrets with a fallback URL from logs.
-    const confirmedOrigin = options.publicOrigin ?? (workerUrl && new URL(workerUrl).hostname.endsWith(".workers.dev") ? workerUrl : undefined);
-    const savedStudioCredentials = !secretsOut && await offerStudioCredentials(rl, confirmedOrigin, newlySetSecrets);
+    const savedStudioCredentials = !secretsOut && await offerStudioCredentials(rl, workerUrl, newlySetSecrets);
+    if (customBound && !Object.keys(newlySetSecrets).length && rl) {
+      await offerStudioAddress(rl, workerUrl);
+    }
 
     // 5. Optionally save RELAY_BASE_URL (+ RELAY_ADMIN_TOKEN if freshly set) into private studio.env
     let savedStudioEnv = false;
     const studioEnvUpdates = {
       ...(workerUrl ? { RELAY_BASE_URL: workerUrl } : {}),
-      ...(newlySetSecrets.RELAY_ADMIN_TOKEN ? { RELAY_ADMIN_TOKEN: newlySetSecrets.RELAY_ADMIN_TOKEN } : {}),
+      ...(workerUrl && newlySetSecrets.RELAY_ADMIN_TOKEN ? { RELAY_ADMIN_TOKEN: newlySetSecrets.RELAY_ADMIN_TOKEN } : {}),
       ...(options.proxy ? { HTTP_PROXY: options.proxy, HTTPS_PROXY: options.proxy } : {})
     };
 
     if (Object.keys(studioEnvUpdates).length > 0) {
       let shouldSave = options.saveStudioEnv;
-      if (!shouldSave && interactive && !savedStudioCredentials) {
+      if (!shouldSave && interactive && !savedStudioCredentials && !customBound) {
         const keysLabel = Object.keys(studioEnvUpdates).join(", ");
         const answer = (
           await rl.question(`\n是否将 ${keysLabel} 写入本机私有文件 ${envPath}（供 Studio 自动加载，绝不写入 RELAY_ADMIN_PASSWORD）? [Y/n]: `)

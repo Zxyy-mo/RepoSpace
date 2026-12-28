@@ -39,7 +39,8 @@ export function WorkerRelayDeployGuide({
       <ol className="list-decimal space-y-3 px-4 pb-4 pl-9 text-muted-foreground marker:font-medium marker:text-foreground [overflow-wrap:anywhere]">
         <li>
           <p>{windows ? "打开部署终端，确认后按提示登录 Cloudflare。" : "在本机终端运行以下命令，按提示登录 Cloudflare。"}</p>
-          <p className="mt-1">Wrangler 会向 Cloudflare 查询登录账户。RepoSpace 只判断是否已登录，不读取域名清单。</p>
+          <p className="mt-1">直接回车使用 workers.dev。选择「2」可自动绑定自己的域名，例如 workspace.dev.example.com。</p>
+          <p className="mt-1">Wrangler 会检查登录状态。仅在选择自定义域名后，脚本才会按输入查询所属站点、域名绑定和 DNS 记录。确认后由 Cloudflare 创建记录和证书。</p>
           <label className="mt-2 flex cursor-pointer items-start gap-2">
             <input
               className="mt-1 shrink-0"
