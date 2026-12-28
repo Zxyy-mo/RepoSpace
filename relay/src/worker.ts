@@ -53,7 +53,12 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/healthz") {
-      return new Response("ok", { status: 200 });
+      // Public, random deployment marker. Never expose a Worker secret in this probe.
+      const id = env.RELAY_DEPLOYMENT_ID;
+      const headers = id && /^[a-f0-9]{32}$/.test(id)
+        ? { "X-RepoSpace-Deployment": id, "Cache-Control": "no-store" }
+        : undefined;
+      return new Response("ok", { status: 200, headers });
     }
 
     if (url.pathname === "/.well-known/jwks.json" && (request.method === "GET" || request.method === "OPTIONS")) {

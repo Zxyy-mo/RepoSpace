@@ -52,6 +52,11 @@ type PreparedDirectCommand = DirectCommand & {
 
 const activeTasks = new Map<string, ActiveSandboxTask>();
 
+// Different projects can use the same client operationId in a shared MCP process.
+function activeTaskKey(config: RuntimeConfig, id: string) {
+  return config.workspace.root + "\0" + id;
+}
+
 export async function runSandboxCommand(
   config: RuntimeConfig,
   input: {
@@ -78,8 +83,8 @@ export async function runSandboxCommand(
         if (saved.publishFingerprint !== publishFingerprint) throw new StructuredToolError({
           code: "EDIT_ID_REUSED", category: "validation", message: "operationId already names a different command."
         });
-        const active = activeTasks.get(id);
-        return { task: active ? saved : (await sandboxTaskStatus(config, id)).task, active, autoStarted: false };
+        const active = activeTasks.get(activeTaskKey(config, id));
+        return { task: active ? saved : (await taskStatusLocked(config, id)).task, active, autoStarted: false };
       }
     }
     const docker = await resolveDockerClient();
@@ -118,9 +123,26 @@ export async function runSandboxCommand(
   };
 }
 
-export async function sandboxTaskStatus(config: RuntimeConfig, taskId: string) {
+// Call under the lifecycle lock so a new container cannot be mistaken for an
+// orphan while it is being attached. Completion itself runs outside the lock.
+async function readTaskLocked(config: RuntimeConfig, taskId: string) {
+  const key = activeTaskKey(config, taskId);
+  const wasActive = activeTasks.has(key);
   let task = await readSandboxTask(config, taskId);
-  if (task.status === "running" && !activeTasks.has(taskId)) {
+  const active = activeTasks.get(key);
+  // A read can return the old file after the finalizer has already replaced it
+  // and removed the in-memory entry. Never overwrite that terminal result.
+  if (wasActive && !active && task.status === "running") task = await readSandboxTask(config, taskId);
+  return { task, active };
+}
+
+export function sandboxTaskStatus(config: RuntimeConfig, taskId: string) {
+  return withSandboxLock(config, () => taskStatusLocked(config, taskId));
+}
+
+async function taskStatusLocked(config: RuntimeConfig, taskId: string) {
+  let { task, active } = await readTaskLocked(config, taskId);
+  if (task.status === "running" && !active) {
     await terminateOrphanContainerTask(config, task);
     if (task.snapshotPath) await removeWorkspaceSnapshot(task.snapshotPath);
     task = finishTask(task, "interrupted");
@@ -165,11 +187,14 @@ export async function sandboxTaskTail(
   };
 }
 
-export async function cancelSandboxTask(config: RuntimeConfig, taskId: string, reason?: string) {
-  const task = await readSandboxTask(config, taskId);
+export function cancelSandboxTask(config: RuntimeConfig, taskId: string, reason?: string) {
+  return withSandboxLock(config, () => cancelTaskLocked(config, taskId, reason));
+}
+
+async function cancelTaskLocked(config: RuntimeConfig, taskId: string, reason?: string) {
+  const { task, active } = await readTaskLocked(config, taskId);
   if (task.status !== "running") return { task: publicTask(task) };
   const cancellation = { requestedAt: new Date().toISOString(), reason: reason?.trim() || undefined };
-  const active = activeTasks.get(taskId);
   if (active) {
     if (active.publishing) return { task: publicTask(await active.completion) };
     active.cancellation ??= cancellation;
@@ -250,7 +275,7 @@ function attachTask(
     rejectCompletion = reject;
   });
   const active: ActiveSandboxTask = { child, containerId, docker, completion };
-  activeTasks.set(task.id, active);
+  activeTasks.set(activeTaskKey(config, task.id), active);
   void completion.catch(() => undefined);
 
   child.stdout.on("data", (chunk: Buffer) => stdoutSink.append(chunk));
@@ -317,7 +342,7 @@ function attachTask(
       rejectCompletion(error);
     } finally {
       if (direct) await removeWorkspaceSnapshot(direct.snapshot.workspacePath).catch(() => undefined);
-      activeTasks.delete(task.id);
+      activeTasks.delete(activeTaskKey(config, task.id));
     }
   };
 

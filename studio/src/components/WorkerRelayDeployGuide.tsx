@@ -39,6 +39,8 @@ export function WorkerRelayDeployGuide({
       <ol className="list-decimal space-y-3 px-4 pb-4 pl-9 text-muted-foreground marker:font-medium marker:text-foreground [overflow-wrap:anywhere]">
         <li>
           <p>{windows ? "打开部署终端，确认后按提示登录 Cloudflare。" : "在本机终端运行以下命令，按提示登录 Cloudflare。"}</p>
+          <p className="mt-1">直接回车使用 workers.dev。选择「2」可自动绑定自己的域名，例如 workspace.dev.example.com。</p>
+          <p className="mt-1">Wrangler 会检查登录状态。仅在选择自定义域名后，脚本才会按输入查询所属站点、域名绑定和 DNS 记录。确认后由 Cloudflare 创建记录和证书。</p>
           <label className="mt-2 flex cursor-pointer items-start gap-2">
             <input
               className="mt-1 shrink-0"
@@ -69,15 +71,15 @@ export function WorkerRelayDeployGuide({
           </details>
         </li>
         <li>
-          保存 Worker 地址和首次部署生成的两项凭据。用管理令牌 <code>RELAY_ADMIN_TOKEN</code> 配对或更新权限，用{" "}
+          在终端确认保存后，可在「快速接入 → 公网 MCP → Worker 凭据」查看或复制。用管理令牌 <code>RELAY_ADMIN_TOKEN</code> 配对或更新权限，用{" "}
           <code>RELAY_ADMIN_PASSWORD</code> 在浏览器里批准客户端访问。
         </li>
         <li>
           {context === "connect"
             ? "打开「模式配置」，填入 Worker 地址并确认归属，再输入管理令牌并启动。"
-            : "在下方填写地址，确认归属后输入管理令牌。"}
+            : "在下方确认 Worker 地址。共享工作区可直接复用此地址已保存的管理令牌。"}
           {context === "setup" && "暂时无法部署时，可以先选「仅保存项目」。"}
-          同一 Worker 可以服务多个项目，各项目独立授权。
+          同一 Worker 可以服务多个项目，按项目设置权限。
         </li>
       </ol>
     </details>

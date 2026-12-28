@@ -906,7 +906,7 @@ async function readBridgeStateIfExists(statePath: string): Promise<BridgeState |
   return parsed.success ? parsed.data : undefined;
 }
 
-async function readRelayStateIfExists(relayStatePath: string): Promise<RelayConnectorState | undefined> {
+export async function readRelayStateIfExists(relayStatePath: string): Promise<RelayConnectorState | undefined> {
   const raw = await readRegularJsonIfExists(relayStatePath);
   if (!raw) return undefined;
   const parsed = RelayConnectorStateSchema.safeParse(raw);
@@ -1182,7 +1182,7 @@ export async function restartBridge(rawOptions: BridgeStartOptions): Promise<Bri
   });
 }
 
-function bindDirectEditWorkspace(config: RuntimeConfig, options: BridgeStartOptions, runtimeEntry: string) {
+export function bindDirectEditWorkspace(config: RuntimeConfig, options: BridgeStartOptions, runtimeEntry: string) {
   if (config.safetyMode !== "workspace-direct-edit") return;
   const edits = new WorkspaceEditService(config.workspace.root, options.baseConfig?.workspace.directEditIdentity);
   const trustedFiles = [runtimeEntry, options.extensionsConfig].filter((candidate): candidate is string => Boolean(candidate));
@@ -1783,9 +1783,9 @@ export async function inspectEnvironment(
   };
 }
 
-export async function readRecentAuditEntries(projectRootInput: string, limit = 50): Promise<AuditLogEntry[]> {
+export async function readRecentAuditEntries(projectRootInput: string, limit = 50, activeConfig?: RuntimeConfig): Promise<AuditLogEntry[]> {
   const boundedLimit = Math.max(1, Math.min(500, Math.floor(limit)));
-  const config = await readRuntimeConfigIfExists(projectRootInput);
+  const config = activeConfig ?? await readRuntimeConfigIfExists(projectRootInput);
   if (!config?.audit.enabled) return [];
   let records: unknown[];
   try {
@@ -2168,6 +2168,7 @@ export function getEnvTrustedRelayBaseUrl(): string | undefined {
 }
 
 export class MissingRelayAdminTokenError extends Error {}
+export class RejectedRelayAdminTokenError extends Error {}
 
 function resolveRelayAdminCredential(
   target: { normalizedUrl: string; origin: string },
@@ -2265,7 +2266,10 @@ function planRelayAuthorization(
   };
 }
 
-async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: string, capabilities: RelayCapability[]): Promise<RelayStartupPlan> {
+export async function prepareRelayConnector(
+  options: BridgeStartOptions, realStateDir: string, capabilities: RelayCapability[], workspaceScope?: string[],
+  loadSavedToken?: (origin: string) => Promise<string | undefined>
+): Promise<RelayStartupPlan> {
   const rawRelayBaseUrl = options.relayBaseUrl;
   if (!rawRelayBaseUrl) {
     throw new Error("--relay-base-url is required with --tunnel worker-relay");
@@ -2277,6 +2281,11 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
   const adminTokenEnv = options.relayAdminTokenEnv ?? DEFAULT_RELAY_ADMIN_TOKEN_ENV;
   const relayStatePath = path.join(realStateDir, "relay-state.json");
   const existing = await readRelayStateIfExists(relayStatePath);
+  // Resolve only when pairing or synchronizing access. Cached pairings need no local admin secret.
+  const resolveToken = async () => {
+    const relayAdminToken = options.relayAdminToken?.trim() || await loadSavedToken?.(target.origin);
+    return resolveRelayAdminCredential(target, { ...options, relayAdminToken }, adminTokenEnv);
+  };
   const wantConnectorId = options.relayConnectorId;
   const desiredAuthMode: RelayAuthMode =
     options.relayAuthMode ?? (defaultsToOAuth(options.clientPreset) ? "oauth" : existing?.authMode ?? "bearer");
@@ -2288,10 +2297,13 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     (!wantConnectorId || wantConnectorId === existing.connectorId)
   ) {
     // A pre-upgrade managed config is evidence only for its own connector and generation.
-    const expanded = desiredAuthMode === "oauth" && expandsRelayAccess(existing, savedRuntime, capabilities);
+    const expanded = desiredAuthMode === "oauth" && (expandsRelayAccess(existing, savedRuntime, capabilities) ||
+      workspaceScope?.some(key => !existing.workspaceScope?.includes(key)) === true);
     const local = { ...existing, relayBaseUrl: target.normalizedUrl, pairingSecretEnv, adminTokenEnv,
+      ...(workspaceScope ? { workspaceScope } : {}),
       authorizedCapabilities: desiredAuthMode === "oauth" ? capabilities : undefined };
-    const capabilitiesChanged = local.authorizedCapabilities?.join() !== existing.authorizedCapabilities?.join();
+    const capabilitiesChanged = local.authorizedCapabilities?.join() !== existing.authorizedCapabilities?.join() ||
+      local.workspaceScope?.join() !== existing.workspaceScope?.join();
     const needsAuthSync =
       expanded ||
       existing.authMode !== desiredAuthMode ||
@@ -2307,7 +2319,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
       return { connector: local };
     }
 
-    const adminToken = resolveRelayAdminCredential(target, options, adminTokenEnv);
+    const adminToken = await resolveToken();
     const remoteStatus = await callRelayAdmin(
       target.normalizedUrl,
       adminToken,
@@ -2370,7 +2382,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     }
   }
 
-  const adminToken = resolveRelayAdminCredential(target, options, adminTokenEnv);
+  const adminToken = await resolveToken();
   if (!existing && wantConnectorId) {
     const legacyBridge = await readLegacyBridgeState(options);
     const legacyTunnel = legacyBridge?.state.tunnel;
@@ -2428,6 +2440,7 @@ async function prepareRelayConnector(options: BridgeStartOptions, realStateDir: 
     connectorId,
     relayBaseUrl: target.normalizedUrl,
     pairingSecret: provisioned.pairingSecret,
+    workspaceScope,
     pairingSecretEnv,
     adminTokenEnv,
     authMode: desiredAuthMode,
@@ -2729,8 +2742,11 @@ async function callRelayAdmin(
     parsed = undefined;
   }
   if (!response.ok) {
+    if (response.status === 401) {
+      throw new RejectedRelayAdminTokenError("Relay admin request failed (401). Check the Worker address and RELAY_ADMIN_TOKEN.");
+    }
     const message = typeof parsed?.error === "string" ? parsed.error : (text || `HTTP ${response.status}`);
-    throw new Error(`Relay admin request failed (${response.status} ${method} ${pathSuffix}): ${message}`);
+    throw new Error(`Relay admin request failed (${response.status} ${method} ${pathSuffix}): ${message.replaceAll(adminToken, "[redacted]")}`);
   }
   return parsed ?? {};
 }

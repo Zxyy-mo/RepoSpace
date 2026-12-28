@@ -29,6 +29,7 @@ import {
   ClientPresetSchema,
   DEFAULT_MCP_PORT,
   MissingRelayAdminTokenError,
+  RejectedRelayAdminTokenError,
   REPO_ROOT,
   commandExists,
   createRelayStaticOAuthClient,
@@ -73,6 +74,9 @@ import { canExportToExtension, isStaticBearerToken } from "../control/exportPoli
 import { secretEquals } from "../utils/secretEquals.js";
 import { TaskNotifications } from "./taskNotifications.js";
 import { readJsonRequestBody, RequestBodyError } from "../server/requestBody.js";
+import { WorkerCredentialRequest, editWorkerCredentials, workerSecret } from "./workerCredentials.js";
+import { WorkspaceGateway } from "./workspaceGateway.js";
+import { CredentialRequest, WorkspaceRequest } from "./workspaceSettings.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -285,7 +289,8 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
   }
   const registry = new StudioProjectRegistry(resolvedRegistryPath);
   const discoverCliProjects = options.discoverCliProjects ?? (!process.env.VITEST && !isCustomServiceStateRoot());
-  const notifications = new TaskNotifications(registry);
+  const workspace = new WorkspaceGateway(registry);
+  const notifications = new TaskNotifications(registry, undefined, id => workspace.project(id)?.agentConfig);
   const resolvedInstanceStateDir =
     options.instanceStateDir === false
       ? undefined
@@ -448,6 +453,7 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
           registry,
           discoverCliProjects,
           notifications,
+          workspace,
           sessions,
           attemptLogin,
           mintLoginTicket,
@@ -468,6 +474,13 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
       await serveStaticAsset(res, staticDir, pathname, method === "HEAD");
     } catch (error) {
       if (!res.headersSent) {
+        if (error instanceof RejectedRelayAdminTokenError) {
+          sendJson(res, 400, {
+            code: "RELAY_ADMIN_TOKEN_REJECTED",
+            error: "Worker 拒绝了管理令牌。请核对中继地址和 RELAY_ADMIN_TOKEN，已保存的令牌可在「快速接入 → 公网 MCP → Worker 凭据」中更新。"
+          });
+          return;
+        }
         if (error instanceof MissingRelayAdminTokenError) {
           sendJson(res, 400, {
             code: "RELAY_ADMIN_TOKEN_REQUIRED",
@@ -511,6 +524,7 @@ export async function startStudioServer(options: StudioServerOptions = {}): Prom
         await removeStudioInstanceState(boundPort, instanceId, resolvedInstanceStateDir).catch(() => undefined);
       }
       await notifications.stop();
+      await workspace.close();
       httpServer.closeIdleConnections?.();
       await new Promise<void>((resolve, reject) => {
         httpServer.close((error) => {
@@ -602,6 +616,7 @@ async function handleApiRequest(context: {
   registry: StudioProjectRegistry;
   discoverCliProjects: boolean;
   notifications: TaskNotifications;
+  workspace: WorkspaceGateway;
   sessions: Map<string, number>;
   attemptLogin: (
     res: ServerResponse,
@@ -760,6 +775,26 @@ async function handleApiRequest(context: {
     return;
   }
 
+  if (pathname === "/api/workspace" || pathname === "/api/workspace/credential" || pathname === "/api/workspace/worker-credentials") {
+    try {
+      if (pathname.endsWith("/worker-credentials") && method === "POST") {
+        const request = await readApiBody(req, WorkerCredentialRequest);
+        sendJson(res, 200, await editWorkerCredentials(await registry.ensureRegistryDir(), request));
+      } else if (pathname.endsWith("/credential") && method === "POST") {
+        sendJson(res, 200, await context.workspace.credential(await readApiBody(req, CredentialRequest)));
+      } else if (pathname === "/api/workspace" && method === "GET") {
+        sendJson(res, 200, await context.workspace.inspect());
+      } else if (pathname === "/api/workspace" && method === "POST") {
+        sendJson(res, 200, await context.workspace.update(await readApiBody(req, WorkspaceRequest)));
+      } else throw new StudioHttpError(405, "Method not allowed.");
+    } catch (error) {
+      if (error instanceof StudioHttpError || error instanceof MissingRelayAdminTokenError ||
+          error instanceof RejectedRelayAdminTokenError || error instanceof RequestBodyError) throw error;
+      throw new StudioHttpError(409, error instanceof Error ? error.message : "工作区更新失败。");
+    }
+    return;
+  }
+
   if (pathname === "/api/notifications/settings" && (method === "GET" || method === "POST")) {
     const settings = method === "GET" ? context.notifications.settings()
       : await context.notifications.setEnabled((await readApiBody(req, z.object({ enabled: z.boolean() }))).enabled);
@@ -826,6 +861,8 @@ async function handleApiRequest(context: {
   if (pathname === "/api/bridge/start" && method === "POST") {
     const parsed = await readApiBody(req, BridgeStartRequestSchema);
     const existingRecord = await registry.findByRoot(parsed.projectRoot);
+    try { await context.workspace.assertIndependent(parsed.projectRoot); }
+    catch (e) { throw new StudioHttpError(409, (e as Error).message); }
     if (parsed.expectedProjectUpdatedAt !== undefined && parsed.expectedProjectUpdatedAt !== existingRecord?.updatedAt) {
       throw new StudioHttpError(409, "项目配置已更新，请刷新并确认最新配置后再启动。");
     }
@@ -963,6 +1000,10 @@ async function handleApiRequest(context: {
     return;
   }
 
+  const oauthAdminToken = async (body: z.infer<typeof RelayOAuthAdminRequestSchema>) =>
+    body.relayAdminToken?.trim() || (body.approveRelayBaseUrl && body.relayBaseUrl
+      ? await workerSecret(registry.getDirectory(), body.relayBaseUrl, "token") : undefined);
+
   if (pathname === "/api/relay/oauth/status" && method === "POST") {
     const body = await readApiBody(req, RelayOAuthAdminRequestSchema);
     const approvedRelayUrls = [
@@ -974,7 +1015,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false
     });
@@ -993,7 +1034,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false,
       clientName: body.clientName,
@@ -1016,7 +1057,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false
     });
@@ -1035,7 +1076,7 @@ async function handleApiRequest(context: {
       relayBaseUrl: body.relayBaseUrl || undefined,
       ...(body.relayProxyUrl !== undefined ? { relayProxyUrl: body.relayProxyUrl } : {}),
       relayConnectorId: body.relayConnectorId?.trim() || undefined,
-      relayAdminToken: body.relayAdminToken?.trim() || undefined,
+      relayAdminToken: await oauthAdminToken(body),
       trustedRelayBaseUrls: approvedRelayUrls,
       allowInheritedRelayAdminToken: false,
       grantId: body.grantId
@@ -1049,7 +1090,10 @@ async function handleApiRequest(context: {
     if (!projectRoot?.trim()) throw new StudioHttpError(400, "请先选择项目目录。");
     const rawLimit = Number(parsedUrl.searchParams.get("limit") ?? "150");
     const limit = Number.isFinite(rawLimit) ? rawLimit : 150;
-    const entries = await readRecentAuditEntries(projectRoot, limit);
+    const workspaceProjectId = parsedUrl.searchParams.get("workspaceProjectId");
+    const record = workspaceProjectId ? await registry.findById(workspaceProjectId) : undefined;
+    if (workspaceProjectId && (!record || record.projectRoot !== projectRoot)) throw new StudioHttpError(404, "未找到项目");
+    const entries = await readRecentAuditEntries(projectRoot, limit, record ? context.workspace.auditConfig(record.projectRoot) : undefined);
     let allowed = 0;
     let denied = 0;
     let durationTotal = 0;
@@ -1101,6 +1145,10 @@ async function handleApiRequest(context: {
 
   if (pathname === "/api/projects" && method === "POST") {
     const body = await readApiBody(req, AddProjectSchema);
+    if (body.autoStart) {
+      try { await context.workspace.assertIndependent(body.projectRoot); }
+      catch (e) { throw new StudioHttpError(409, (e as Error).message); }
+    }
     const added = await registry.add(
       {
         name: body.name,
@@ -1188,7 +1236,8 @@ async function handleApiRequest(context: {
   if (handoff && (method === "GET" || method === "POST")) {
     const project = await registry.findById(handoff[1]);
     if (!project) throw new StudioHttpError(404, "Project not found");
-    const config = await readRuntimeConfigIfExists(project.projectRoot);
+    const activeProject = context.workspace.project(project.id);
+    const config = activeProject ? activeProject.agentConfig : await readRuntimeConfigIfExists(project.projectRoot);
     if (!config?.codexHandoff.enabled || config.safetyMode !== "sandbox-plus-handoff") throw new StudioHttpError(409, "Handoff is not enabled");
     const action = handoff[2];
     if (action && method !== "POST") throw new StudioHttpError(405, "Method not allowed");
@@ -1249,7 +1298,9 @@ async function handleApiRequest(context: {
         sendJson(res, 200, changeId ? await edits.detail(changeId) : await edits.list());
       } else if (changeId) {
         const body = await readApiBody(req, z.object({ operationId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/) }));
-        sendJson(res, 200, await edits.undo(changeId, body.operationId));
+        const active = context.workspace.project(project.id);
+        const undo = () => edits.undo(changeId, body.operationId);
+        sendJson(res, 200, await (active ? active.exclusive(undo) : undo()));
       } else {
         throw new StudioHttpError(400, "缺少撤销目标");
       }
@@ -1302,6 +1353,7 @@ async function handleApiRequest(context: {
     const projectId = projectIdMatch[1];
     const stopIfRunning = parsedUrl.searchParams.get("stopIfRunning") !== "0";
     const existing = await registry.findById(projectId);
+    if (context.workspace.project(projectId)) throw new StudioHttpError(409, "请先关闭该项目的工作区访问并应用变更。");
     if (!existing) {
       throw new StudioHttpError(404, `未找到项目（id: ${projectId}）。`);
     }

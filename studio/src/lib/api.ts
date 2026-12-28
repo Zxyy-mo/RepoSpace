@@ -345,7 +345,7 @@ export class StudioApiError extends Error {
   }
 }
 
-async function apiRequest<T>(urlPath: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(urlPath: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string> | undefined)
@@ -504,12 +504,14 @@ export function rotateBridgeApi(
 
 export function fetchAuditTail(
   projectRoot: string,
-  limit = 150
+  limit = 150,
+  workspaceProjectId?: string
 ): Promise<{ entries: AuditLogEntry[]; stats?: AuditStats }> {
   const params = new URLSearchParams({
     projectRoot,
     limit: String(limit)
   });
+  if (workspaceProjectId) params.set("workspaceProjectId", workspaceProjectId);
   return apiRequest(`/api/audit/tail?${params.toString()}`);
 }
 

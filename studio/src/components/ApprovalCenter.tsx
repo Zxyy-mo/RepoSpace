@@ -407,6 +407,8 @@ function TaskRow({
 export function ApprovalCenter({
   handoff,
   clientPreset,
+  shared = false,
+  showPolicy = true,
   configured,
   running,
   notifications,
@@ -414,6 +416,8 @@ export function ApprovalCenter({
 }: {
   handoff: HandoffController;
   clientPreset?: ClientPreset;
+  shared?: boolean;
+  showPolicy?: boolean;
   configured: boolean;
   running: boolean;
   notifications: ApprovalNotifications;
@@ -421,7 +425,7 @@ export function ApprovalCenter({
 }) {
   const now = useNow();
   const autoAllowTitleId = React.useId();
-  const clientLabel = approvalClientLabel(clientPreset);
+  const clientLabel = shared ? "工作区 MCP 客户端" : approvalClientLabel(clientPreset);
   const { state, error, busy } = handoff;
   const tasks = state?.tasks ?? [];
   const unmanagedQueued = state?.unmanagedQueued ?? [];
@@ -469,7 +473,7 @@ export function ApprovalCenter({
         <Alert variant="info">服务未运行。启动服务后，本地 Agent 的任务和审批请求会显示在这里。</Alert>
       ) : (
         <>
-          {state?.legacyBackend ? (
+          {!showPolicy ? null : state?.legacyBackend ? (
             <Alert variant="warning">
               当前运行的 Studio 是更新前启动的：可以照常审批，但操作详情、本地取消和「自动允许修改工作区内的文件」需要重启
               Studio 后才会出现。

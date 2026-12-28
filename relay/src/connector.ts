@@ -65,6 +65,7 @@ export interface Env {
   RELAY_ADMIN_TOKEN?: string;
   RELAY_ADMIN_PASSWORD?: string;
   RELAY_PUBLIC_ORIGIN?: string;
+  RELAY_DEPLOYMENT_ID?: string;
   RELAY_ADMIN_ORIGIN?: string;
   RELAY_DISABLE_CONSOLE?: string;
   RELAY_OAUTH_ALLOW_LOOPBACK_REDIRECTS?: string;

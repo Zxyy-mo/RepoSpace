@@ -25,6 +25,7 @@ export function PublicClientGuides({
   relayProxyUrl,
   effectiveConnectorId,
   relayUrlApproved,
+  hasSavedAdminToken,
   hasRelayOriginMismatch,
   publicClientGuide,
   onPublicClientGuideChange,
@@ -35,13 +36,14 @@ export function PublicClientGuides({
   oauthSectionRef,
   onOpenStaticClientSection
 }: {
-  project: StudioProject;
+  project: Pick<StudioProject, "id" | "name" | "projectRoot">;
   status: BridgeStatusSnapshot | null;
   safeEndpointUrl: string | null;
   effectiveRelayBaseUrl: string;
   relayProxyUrl: string;
   effectiveConnectorId: string;
   relayUrlApproved: boolean;
+  hasSavedAdminToken?: boolean;
   hasRelayOriginMismatch: boolean;
   publicClientGuide: PublicClientGuideId;
   onPublicClientGuideChange: (next: PublicClientGuideId) => void;
@@ -167,6 +169,7 @@ export function PublicClientGuides({
             relayProxyUrl={relayProxyUrl}
             effectiveConnectorId={effectiveConnectorId}
             relayUrlApproved={relayUrlApproved}
+            hasSavedAdminToken={hasSavedAdminToken}
             statusRelayBaseUrl={status?.relayBaseUrl}
             hasRelayOriginMismatch={hasRelayOriginMismatch}
             defaultClientLabel={defaultClientLabel}

@@ -140,7 +140,7 @@ This mode separates **Worker-wide operator credentials** (shared across all proj
 
 | Secret | Scope | Purpose | Where it lives | Blast radius if leaked |
 |---|---|---|---|---|
-| `RELAY_ADMIN_TOKEN` | **Worker-wide** (shared by all projects on this Worker) | Authorizes admin API calls from Studio or the CLI during first pairing, secret rotation, or authorization changes | Studio reads it from the form or environment and keeps it out of runtime and runner state. Ordinary restarts with unchanged or narrower permissions can reuse the pairing. Adding a capability, such as direct edits after Agent handoff, requires the admin token and fresh consent from each client | Full control of every connector on this Worker, including pairing secret rotation |
+| `RELAY_ADMIN_TOKEN` | **Worker-wide** (shared by all projects on this Worker) | Authorizes admin API calls from Studio or the CLI during first pairing, secret rotation, or authorization changes | Studio reads it from the form, matching saved Worker credentials or environment and keeps it out of runtime and runner state. Ordinary restarts with unchanged or narrower permissions can reuse the pairing. Adding a capability, such as direct edits after Agent handoff, requires the admin token and fresh consent from each client | Full control of every connector on this Worker, including pairing secret rotation |
 | `RELAY_ADMIN_PASSWORD` | **Worker-wide** (shared by all projects on this Worker) | Authenticates **human browser prompts**: the OAuth consent screen triggered from Gemini and the Relay admin console sign-in page | Set a distinct value via `wrangler secret put`. Once set, browser flows accept **only** `RELAY_ADMIN_PASSWORD` (not `RELAY_ADMIN_TOKEN`); only legacy deployments without it fall back to `RELAY_ADMIN_TOKEN` | Ability to approve OAuth client grants or log in to the console (unless `RELAY_DISABLE_CONSOLE="true"`) |
 | pairing secret | **Per-project (per connector)** | Authorizes one project's local runner to attach its outbound WebSocket to its connector | Generated automatically by the Worker on first pair and stored in that project's private `relay-state.json` | Attacker can attach as "the runner" for that one connector: they receive its MCP requests, **including the `Authorization` header**, and can answer them. Nothing else (see "What a runner is trusted with") |
 | OAuth JWT / MCP bearer token | **Per-project (per connector)** | Authorizes MCP calls against one connector's `/mcp/<connectorId>` endpoint | In OAuth mode: short-lived ES256 JWT + refresh grant bound strictly to that `connectorId` and its `authGeneration` inside its Durable Object. In Bearer mode: per-project static token in `bridge-state.json` | Scoped strictly to that single project's connector; approving project A's OAuth screen never grants access to project B |
@@ -203,6 +203,7 @@ or run `npm run relay:deploy` from the checkout.
 npx repospace relay deploy
 npx repospace relay deploy --dry-run                    # validate locally without login or upload
 npx repospace relay deploy --proxy http://127.0.0.1:7890
+npx repospace relay deploy --custom-domain workspace.dev.example.com
 npx repospace relay deploy --disable-console            # keep Studio pairing and OAuth
 npx repospace relay deploy --no-secrets                 # update code and console only
 npx repospace relay deploy --rotate-secrets             # replace both administrator credentials
@@ -217,6 +218,15 @@ before upload. Check deployment success before using them. Keep the file
 private and never commit it. Use `--rotate-secrets` if you lost the originals.
 `--save-studio-env` saves the URL and any newly set admin token for Studio.
 It excludes the browser password.
+
+After uploading new credentials, the interactive terminal can also save them
+for the confirmed Worker in Studio. Under Quick Connect → Public MCP, select
+and confirm the Worker address to view, copy, update or forget its local
+credentials. Windows uses current-user DPAPI. On macOS and Linux this is a
+private plaintext file (mode 0600). Keep the Studio sign-in link private.
+Studio reuses the token for that origin when adding projects. Clients still
+need to approve the expanded scope. Only newly supplied credentials are saved.
+An older Worker needs a one-time entry from your own backup.
 
 Alternatively, run these manual commands from the repository root:
 
@@ -236,6 +246,35 @@ this order automatically). `npm run deploy` prints your Worker's stable URL,
 normally `https://repospace-relay.<your-subdomain>.workers.dev`. That
 `*.workers.dev` URL stays fixed forever (until you delete the Worker); a custom
 domain is optional.
+
+For a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/),
+choose **2** in the deployment terminal or pass `--custom-domain workspace.dev.example.com`.
+Use an unused hostname in an active Cloudflare zone. For a source checkout,
+run `npm run build` first. Press Enter at the address menu to keep the default
+`workers.dev` address and skip custom domain checks.
+
+The custom domain option uses Wrangler credentials in memory. It looks up
+the supplied name and its parent zones by exact name, then checks only
+that hostname for Worker bindings and DNS records. The account needs access
+to read the zone and manage Workers. If DNS read access is unavailable, the
+terminal warns you and leaves conflict checks to Cloudflare. Review the account
+suffix, zone, hostname and Worker before confirming. Cloudflare provisions DNS
+and a certificate, which may expose the hostname in public certificate logs.
+The script requests a single binding without DNS or Worker override flags.
+It reuses an active binding to the same Worker. It keeps `workers.dev` enabled.
+
+The script checks the HTTPS deployment marker for up to 90 seconds before
+offering to save the origin and newly configured credentials. You can retry,
+enter another hostname, use the verified fallback when available, or cancel.
+Retries after publication reuse the same deployment. Cancelling or switching
+addresses leaves any deployed Worker and pending domain bindings in place.
+With `--yes`, a binding or verification error stops setup before updating secrets.
+
+Confirm the HTTPS origin in Studio, pair it, and authorize the new endpoint in
+your clients. Studio keeps saved credentials separate for each origin. If you
+already bound a domain manually, use its HTTPS URL directly in Studio.
+`--public-origin` pins an existing origin without changing DNS and cannot
+be combined with `--custom-domain`.
 
 Optional hardening in `relay/wrangler.toml` under `[vars]` (or via `--public-origin` / `--disable-console` on `npm run relay:deploy`):
 - `RELAY_PUBLIC_ORIGIN = "https://repospace-relay.<your-subdomain>.workers.dev"` — pins the canonical public origin for OAuth metadata and admin checks.

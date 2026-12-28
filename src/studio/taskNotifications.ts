@@ -28,7 +28,8 @@ export class TaskNotifications {
   private timer?: NodeJS.Timeout;
   private scanning?: Promise<void>;
 
-  constructor(private registry: StudioProjectRegistry, private notify = sendOsNotification) {}
+  constructor(private registry: StudioProjectRegistry, private notify = sendOsNotification,
+    private activeConfig?: (id: string) => import("../config/config.js").RuntimeConfig | undefined) {}
 
   async start() {
     try {
@@ -94,7 +95,7 @@ export class TaskNotifications {
   }
 
   private async scanProject(project: StudioProjectRecord) {
-    const config = await readRuntimeConfigIfExists(project.projectRoot);
+    const config = this.activeConfig?.(project.id) ?? await readRuntimeConfigIfExists(project.projectRoot);
     if (!config?.codexHandoff.enabled || config.safetyMode !== "sandbox-plus-handoff") {
       const state = this.projects.get(project.id);
       if (state) state.pendingCount = 0;

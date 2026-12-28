@@ -9,6 +9,7 @@ import { inspectSandboxState, startSandbox, stopSandbox } from "../src/sandbox/d
 import { POLICY_LABEL, SANDBOX_LABEL, TASK_LABEL } from "../src/sandbox/dockerArgs.js";
 import { cancelSandboxTask, runSandboxCommand, sandboxTaskStatus } from "../src/sandbox/taskRunner.js";
 import { readSandboxTask } from "../src/sandbox/taskStore.js";
+import * as taskStore from "../src/sandbox/taskStore.js";
 import { spawnLimited, type SpawnResult } from "../src/utils/childProcess.js";
 import { testConfig } from "./helpers.js";
 
@@ -151,6 +152,27 @@ describe("Docker sandbox lifecycle", () => {
     await stopSandbox(config);
     for (const [, , options] of docker.mock.calls) expect(options.env).toMatchObject(env);
     for (const [, , options] of attach.mock.calls) expect(options?.env).toMatchObject(env);
+  });
+
+  it.each(["poll", "cancel"])("keeps the successful result if a command finishes during a %s read", async (action) => {
+    const config = testConfig(root, { sandbox: { startMode: "on-demand" } });
+    const { taskId } = await runCommand(config);
+    const read = taskStore.readSandboxTask;
+    const spy = vi.spyOn(taskStore, "readSandboxTask").mockImplementationOnce(async () => {
+      const before = await read(config, taskId);
+      expect(before.status).toBe("running");
+      attachments.get(before.dockerContainerId!)!.emit("close", 0, null);
+      await expect.poll(async () => (await read(config, taskId)).status).toBe("succeeded");
+      return before;
+    });
+    try {
+      const result = action === "poll" ? await sandboxTaskStatus(config, taskId) : await cancelSandboxTask(config, taskId);
+      expect(result.task.status).toBe("succeeded");
+      expect((await read(config, taskId)).status).toBe("succeeded");
+    } finally {
+      spy.mockRestore();
+      await stopSandbox(config);
+    }
   });
 
   it("pins the configured default Docker context for commands and their attachments", async () => {

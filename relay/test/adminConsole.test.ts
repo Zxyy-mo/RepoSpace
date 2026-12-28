@@ -36,6 +36,18 @@ describe("GET /healthz and static fallback", () => {
     expect(await response.text()).toBe("ok");
   });
 
+  it("only reports a well-formed public deployment marker on the health endpoint", async () => {
+    const id = "0123456789abcdef".repeat(2);
+    const health = (marker: string) => worker.fetch(new Request("https://relay.test/healthz"), {
+      ...env, RELAY_DEPLOYMENT_ID: marker
+    });
+    const response = await health(id);
+    expect(response.headers.get("X-RepoSpace-Deployment")).toBe(id);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.text()).toBe("ok");
+    expect((await health("invalid")).headers.has("X-RepoSpace-Deployment")).toBe(false);
+  });
+
   it("serves assets and SPA routes with the console security headers", async () => {
     const expected = {
       "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",

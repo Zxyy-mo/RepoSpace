@@ -114,7 +114,7 @@ export function HandoffWorker({
       setLastActionNote(null);
 
       try {
-        const result = await scanLocalAgents(projectRoot);
+        const result = await scanLocalAgents(projectRoot || undefined);
         if (!mountedRef.current || seq !== seqRef.current) return;
         setScanResult(result);
       } catch (error) {

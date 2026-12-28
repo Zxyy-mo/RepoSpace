@@ -160,9 +160,11 @@ function formFromProject(project: StudioProject, trustedRelayBaseUrl?: string): 
 
 export function StudioDashboard({
   session,
+  initialProjectId,
   onSignedOut
 }: {
   session: SessionInfo;
+  initialProjectId?: string;
   onSignedOut: () => void;
 }) {
   const { resolved: resolvedTheme, toggle: toggleTheme } = useColorScheme();
@@ -170,7 +172,7 @@ export function StudioDashboard({
   const [projects, setProjects] = React.useState<StudioProject[]>([]);
   const [suggestedNextPort, setSuggestedNextPort] = React.useState(session.mcpDefaultPort);
   const [nativePickerSupported, setNativePickerSupported] = React.useState(false);
-  const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(initialProjectId ?? null);
   const [loadingProjects, setLoadingProjects] = React.useState(true);
   const [projectsLoadError, setProjectsLoadError] = React.useState<string | null>(null);
 

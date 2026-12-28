@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,10 +13,12 @@ import {
   mergeStudioEnvContent,
   normalizeHttpsOrigin,
   normalizeProxyUrl,
+  offerStudioCredentials,
   parseRelayDeployArgs,
   parseWranglerSecretList,
   printDeploySummary,
   redactProxyUrl,
+  resolveWranglerBin,
   savePrivateSecretsFile,
   savePrivateStudioEnv
 } from "../scripts/deploy_relay.mjs";
@@ -102,6 +105,29 @@ describe("deploy_relay.mjs helpers", () => {
   });
 
   const newlySetSecrets = { RELAY_ADMIN_TOKEN: "tok_1234567890abcd", RELAY_ADMIN_PASSWORD: "pwd_1234567890efgh" };
+
+  it("offers GUI storage only for newly set credentials and keeps terminal output masked", async () => {
+    const origin = "https://relay.example.test";
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const question = vi.fn().mockResolvedValueOnce("n").mockResolvedValue("");
+    const save = vi.fn();
+    expect(await offerStudioCredentials(undefined, origin, newlySetSecrets, save)).toBe(false);
+    expect(await offerStudioCredentials({question}, undefined, newlySetSecrets, save)).toBe(false);
+    expect(await offerStudioCredentials({question}, origin, {}, save)).toBe(false);
+    expect(question).not.toHaveBeenCalled();
+    expect(await offerStudioCredentials({question}, origin, newlySetSecrets, save)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    expect(await offerStudioCredentials({question}, origin, newlySetSecrets, save)).toBe(true);
+    expect(save).toHaveBeenCalledWith({action:"save", origin, token:newlySetSecrets.RELAY_ADMIN_TOKEN,
+      password:newlySetSecrets.RELAY_ADMIN_PASSWORD});
+    await printDeploySummary({workerUrl:origin,newlySetSecrets,savedStudioCredentials:true}, {question});
+    expect(question).toHaveBeenCalledTimes(2);
+    save.mockRejectedValueOnce(new Error(newlySetSecrets.RELAY_ADMIN_TOKEN));
+    expect(await offerStudioCredentials({question}, origin, newlySetSecrets, save)).toBe(false);
+    const output = stdout.mock.calls.map(([chunk]) => chunk).join("");
+    expect(output).toContain("Worker 凭据");
+    for (const value of Object.values(newlySetSecrets)) expect(output).not.toContain(value);
+  });
 
   it("masks previews and only reveals newly written credentials on explicit request", () => {
     expect(maskSecretPreview("")).toBe("••••••••");
@@ -194,6 +220,11 @@ Current Version ID: 00000000-0000-0000-0000-000000000000
     expect(extractDeployedWorkerUrl(sample)).toBe("https://repospace-relay.alice.workers.dev");
     expect(extractDeployedWorkerUrl("Published to https://relay.mydomain.example\n")).toBe("https://relay.mydomain.example");
     expect(extractDeployedWorkerUrl("no url here")).toBeUndefined();
+    expect(extractDeployedWorkerUrl(sample, "repospace-relay")).toBe("https://repospace-relay.alice.workers.dev");
+    expect(extractDeployedWorkerUrl(sample, "another")).toBeUndefined();
+    expect(extractDeployedWorkerUrl("https://relay.a.workers.dev.example.com", "relay")).toBeUndefined();
+    expect(extractDeployedWorkerUrl("https://relay.workers.dev", "relay")).toBeUndefined();
+    expect(extractDeployedWorkerUrl("https://unrelated.example", "repospace-relay")).toBeUndefined();
   });
 
   it("parses wrangler secret list JSON output even with leading banner lines", () => {
@@ -272,6 +303,31 @@ Current Version ID: 00000000-0000-0000-0000-000000000000
       RELAY_ADMIN_TOKEN: "new-worker-token-abcdef"
     });
     expect(switchedWithToken).toContain('RELAY_ADMIN_TOKEN="new-worker-token-abcdef"');
+  });
+
+  it("uses only the Wrangler login exit status without forwarding account information", async () => {
+    const dir = await privateFixture("relay-login-");
+    tempDirs.push(dir);
+    const wrangler = resolveWranglerBin(dir);
+    await fs.mkdir(path.dirname(wrangler), { recursive: true });
+    await fs.writeFile(wrangler, `
+      if (process.argv.slice(2).join(" ") !== "whoami --json") process.exit(2);
+      console.log(JSON.stringify({email: "private@example.test", accounts: [{name: "private team"}]}));
+      console.error("private diagnostic");
+      process.exitCode = Number(process.env.MOCK_LOGIN_EXIT);
+    `);
+    const deploy = pathToFileURL(path.join(REPO_ROOT, "scripts", "deploy_relay.mjs")).href;
+    const script = `
+      import { checkCloudflareLogin } from ${JSON.stringify(deploy)};
+      console.log(await checkCloudflareLogin(process.env, process.cwd()));
+    `;
+    for (const code of [0, 1]) {
+      const result = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
+        cwd: dir, env: { ...process.env, MOCK_LOGIN_EXIT: String(code) }
+      });
+      expect(result.stdout.trim()).toBe(String(code === 0));
+      expect(result.stderr).toBe("");
+    }
   });
 
   it("prints help cleanly via CLI invocation", async () => {

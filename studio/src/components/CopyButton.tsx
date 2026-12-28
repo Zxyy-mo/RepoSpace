@@ -33,7 +33,7 @@ export function CopyButton({
   className,
   size = "sm"
 }: {
-  value: string;
+  value: string | (() => Promise<string>);
   disabled?: boolean;
   label?: string;
   ariaLabel?: string;
@@ -41,7 +41,7 @@ export function CopyButton({
   className?: string;
   size?: "xs" | "sm" | "default" | "icon";
 }) {
-  const canCopy = canCopyValue(value, disabled);
+  const canCopy = typeof value === "function" ? !disabled : canCopyValue(value, disabled);
   const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
   const [statusMessage, setStatusMessage] = React.useState("");
   const buttonRef = React.useRef<HTMLButtonElement>(null);
@@ -69,22 +69,25 @@ export function CopyButton({
   async function handleCopy() {
     if (!canCopy) return;
     const attemptSeq = ++attemptSeqRef.current;
-    const capturedValue = value;
+    let capturedValue = "";
     if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
     if (rafRef.current !== undefined) window.cancelAnimationFrame(rafRef.current);
 
     let ok = false;
     try {
+      capturedValue = typeof value === "function" ? await value() : value;
+      if (!mountedRef.current || attemptSeq !== attemptSeqRef.current) return;
+      if (!capturedValue) throw new Error("无法读取凭据");
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(capturedValue);
         ok = true;
       } else {
-        ok = legacyCopyFallback(capturedValue, buttonRef.current);
+        ok = !!capturedValue && legacyCopyFallback(capturedValue, buttonRef.current);
       }
     } catch {
       if (!mountedRef.current || attemptSeq !== attemptSeqRef.current) return;
       try {
-        ok = legacyCopyFallback(capturedValue, buttonRef.current);
+        ok = !!capturedValue && legacyCopyFallback(capturedValue, buttonRef.current);
       } catch {
         ok = false;
       }
